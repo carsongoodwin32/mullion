@@ -194,6 +194,28 @@ main() {
     CHECK(device->SetStreamSource(0, vertex_buffer.Get(), 0, sizeof(PreTransformedVertex)));
   }
 
+  // Microsoft Learn, D3DUSAGE: DONOTCLIP applies to both vertex and index buffer creation.
+  // Vice City uses it on the dynamic index buffer for text. GetDesc must retain the requested usage.
+  {
+    constexpr DWORD usage = D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY | D3DUSAGE_DONOTCLIP;
+    ComPtr<IDirect3DVertexBuffer9> vb;
+    ComPtr<IDirect3DIndexBuffer9> ib;
+    HRESULT hr = device->CreateVertexBuffer(sizeof(vertices), usage, kPreTransformedFVF, D3DPOOL_DEFAULT, &vb, nullptr);
+    expect(hr == D3D_OK && vb, "a vertex buffer with DONOTCLIP was refused");
+    if (vb) {
+      D3DVERTEXBUFFER_DESC desc{};
+      CHECK(vb->GetDesc(&desc));
+      expect(desc.Usage == usage, "a vertex buffer with DONOTCLIP lost its usage");
+    }
+    hr = device->CreateIndexBuffer(3 * sizeof(WORD), usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &ib, nullptr);
+    expect(hr == D3D_OK && ib, "an index buffer with DONOTCLIP was refused");
+    if (ib) {
+      D3DINDEXBUFFER_DESC desc{};
+      CHECK(ib->GetDesc(&desc));
+      expect(desc.Usage == usage, "an index buffer with DONOTCLIP lost its usage");
+    }
+  }
+
   // an index buffer of three indices, and what is refused around it
   const WORD indices[3] = {0, 1, 2};
   ComPtr<IDirect3DIndexBuffer9> index_buffer;

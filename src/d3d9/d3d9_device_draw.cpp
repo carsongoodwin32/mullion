@@ -380,6 +380,9 @@ MTLD3D9Device::draw_declaration() const {
   return fvf_declarations_.find(fvf_)->second;
 }
 
+constexpr DWORD kBufferUsage =
+    D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY | D3DUSAGE_SOFTWAREPROCESSING | D3DUSAGE_DONOTCLIP;
+
 HRESULT
 MTLD3D9Device::CreateVertexBuffer(
     UINT length, DWORD usage, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer9 **vertex_buffer, HANDLE *shared_handle
@@ -395,7 +398,7 @@ MTLD3D9Device::CreateVertexBuffer(
     return D3DERR_INVALIDCALL;
   if (pool != D3DPOOL_DEFAULT && pool != D3DPOOL_MANAGED && pool != D3DPOOL_SYSTEMMEM)
     return D3DERR_INVALIDCALL;
-  if (usage & ~(DWORD)(D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY | D3DUSAGE_SOFTWAREPROCESSING | D3DUSAGE_NPATCHES))
+  if (usage & ~(kBufferUsage | D3DUSAGE_NPATCHES))
     return D3DERR_INVALIDCALL;
   // a default-pool buffer belongs to the device the frames failed on, which a Reset replaces
   if (pool == D3DPOOL_DEFAULT) {
@@ -436,7 +439,7 @@ MTLD3D9Device::CreateIndexBuffer(
     return D3DERR_INVALIDCALL;
   if (format != D3DFMT_INDEX16 && format != D3DFMT_INDEX32)
     return D3DERR_INVALIDCALL;
-  if (usage & ~(DWORD)(D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY | D3DUSAGE_SOFTWAREPROCESSING))
+  if (usage & ~kBufferUsage)
     return D3DERR_INVALIDCALL;
   if (pool == D3DPOOL_DEFAULT) {
     if (HRESULT lost = lost_reason(); FAILED(lost))
