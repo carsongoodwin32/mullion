@@ -110,7 +110,8 @@ static bool set_stages(IDirect3DDevice8 *device) {
 }
 
 static bool check_frame(IDirect3DDevice8 *device, IDirect3DTexture8 *texture,
-                        IDirect3DSurface8 *image, DWORD color) {
+                        IDirect3DSurface8 *image, DWORD color,
+                        bool copy = false) {
   D3DLOCKED_RECT bits{};
   CHECK(texture->LockRect(0, &bits, nullptr, 0));
   for (int y = 0; y != 2; ++y) {
@@ -120,6 +121,17 @@ static bool check_frame(IDirect3DDevice8 *device, IDirect3DTexture8 *texture,
     row[1] = 0xff0000ff;
   }
   CHECK(texture->UnlockRect(0));
+  ComPtr<IDirect3DTexture8> uploaded;
+  if (copy) {
+    CHECK(device->CreateTexture(2, 2, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                &uploaded));
+    ComPtr<IDirect3DSurface8> src, dst;
+    CHECK(texture->GetSurfaceLevel(0, &src));
+    CHECK(uploaded->GetSurfaceLevel(0, &dst));
+    const RECT columns[] = {{0, 0, 1, 2}, {1, 0, 2, 2}};
+    CHECK(device->CopyRects(src.Get(), columns, 2, dst.Get(), nullptr));
+    texture = uploaded.Get();
+  }
   CHECK(device->SetTexture(0, texture));
   struct Vertex {
     float x, y, z, rhw, u, v;
@@ -274,6 +286,7 @@ static bool draw(HWND window, HMODULE runtime) {
       !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 0)) ||
       !check_frame(device.Get(), texture.Get(), image.Get(), 0xffff0000) ||
       !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 1)) ||
+      !check_frame(device.Get(), texture.Get(), image.Get(), 0xffffff00, true) ||
       !check_locks(device.Get()) ||
       !check_reset(device.Get(), params, texture.Get(), image.Get()))
     return false;
