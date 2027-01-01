@@ -67,7 +67,7 @@ namespace mullion {
   }
 
   // Adapted from DXVK e4fd172b, src/d3d9/d3d9_bridge.cpp. Mullion already implements the GPU transfers
-  // on IDirect3DDevice9. Only a partial readback needs an intermediate system-memory surface.
+  // on IDirect3DDevice9. Use locks for copies between CPU-accessible surfaces.
   static HRESULT CopyLockedRect(
       d3d9::IDirect3DSurface9* src, const RECT& from,
       d3d9::IDirect3DSurface9* dst, const RECT& to, D3DFORMAT format) {
@@ -155,7 +155,9 @@ namespace mullion {
     }
 
     Com<d3d9::IDirect3DSurface9> staging;
-    if (count && a.Pool == d3d9::D3DPOOL_DEFAULT && b.Pool != d3d9::D3DPOOL_DEFAULT) {
+    const bool readback = a.Pool == d3d9::D3DPOOL_DEFAULT && b.Pool != d3d9::D3DPOOL_DEFAULT;
+    const bool managedUpload = a.Pool == d3d9::D3DPOOL_MANAGED && b.Pool == d3d9::D3DPOOL_DEFAULT;
+    if (count && (readback || managedUpload)) {
       if (count == 1 && b.Pool == d3d9::D3DPOOL_SYSTEMMEM && a.Width == b.Width && a.Height == b.Height &&
           UINT(rects->right - rects->left) == a.Width && UINT(rects->bottom - rects->top) == a.Height)
         return GetD3D9()->GetRenderTargetData(from, to);
@@ -164,10 +166,12 @@ namespace mullion {
         a.Width, a.Height, a.Format, d3d9::D3DPOOL_SYSTEMMEM, &staging, nullptr);
       if (FAILED(hr))
         return hr;
-      hr = GetD3D9()->GetRenderTargetData(from, staging.ptr());
-      if (FAILED(hr))
-        return hr;
-      from = staging.ptr();
+      if (readback) {
+        hr = GetD3D9()->GetRenderTargetData(from, staging.ptr());
+        if (FAILED(hr))
+          return hr;
+        from = staging.ptr();
+      }
     }
 
     for (UINT i = 0; i < count; ++i) {
@@ -179,8 +183,16 @@ namespace mullion {
         hr = CopyLockedRect(from, r, to, target, format);
       else if (a.Pool == d3d9::D3DPOOL_DEFAULT)
         hr = GetD3D9()->StretchRect(from, &r, to, &target, d3d9::D3DTEXF_NONE);
-      else
-        hr = GetD3D9()->UpdateSurface(from, &r, to, &p);
+      else {
+        // UpdateSurface only accepts system memory. Stage the requested part
+        // of a managed texture without changing its dirty regions.
+        if (managedUpload) {
+          hr = CopyLockedRect(from, r, staging.ptr(), r, format);
+          if (FAILED(hr))
+            return hr;
+        }
+        hr = GetD3D9()->UpdateSurface(managedUpload ? staging.ptr() : from, &r, to, &p);
+      }
       if (FAILED(hr))
         return hr;
     }
