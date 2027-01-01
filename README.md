@@ -53,7 +53,9 @@ After an incomplete v0.6-alpha install, a forced quit, power loss or failed rest
 
 Use the bottle's name and the path to the Preview app you installed. The command gives that bottle its own graphics libraries under `~/Library/Mullion/Bottles` and leaves the app unchanged. Restart the bottle. Run the command again after a CrossOver update.
 
-To undo the change, close the bottle and restore its `cxbottle.conf` from `cxbottle.conf.before-mullion`. The installer saves this backup on the first install, normally under `~/Library/Application Support/CrossOver/Bottles/<name>`. Keep a copy of any settings you changed since then.
+For experimental Direct3D 8 support, an ARM64 bottle that lacks `drive_c/windows/system32/d3d8.dll` gets a symbolic link there to the bottle’s Mullion libraries. Existing files and links are preserved.
+
+To undo the change, close the bottle. Remove the link only if it points to that bottle’s Mullion copy of `d3d8.dll`. Restore the bottle’s `cxbottle.conf` from `cxbottle.conf.before-mullion`. The installer saves this backup on the first install, normally under `~/Library/Application Support/CrossOver/Bottles/<name>`. Keep a copy of any settings you changed since then.
 
 ### 32-bit games
 
@@ -165,7 +167,7 @@ Mullion is built on [DXMT](https://github.com/3Shain/dxmt) by Feifan He and Code
 
 Many features and fixes in Mullion come from [aaf2tbz](https://github.com/aaf2tbz), [partprogramming09](https://github.com/partprogramming09), [OmniTroid](https://github.com/OmniTroid), [cyyever](https://github.com/cyyever), [wehnnit](https://github.com/wehnnit), [JoseHuertasDev](https://github.com/JoseHuertasDev), [masterhej](https://github.com/masterhej), [catalinb13](https://github.com/catalinb13), and the rest of the [contributors](https://github.com/dttdrv/mullion/graphs/contributors), along with everyone who tested games and filed reports.
 
-Thanks also to [DXVK](https://github.com/doitsujin/dxvk) (via DXMT's utility code), [Wine](https://www.winehq.org), [LLVM](https://llvm.org), Microsoft's [DirectX specifications](https://microsoft.github.io/DirectX-Specs/) and [DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler), Apple's [Metal documentation](https://developer.apple.com/documentation/metal), [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), and [Mesa](https://www.mesa3d.org).
+Thanks also to [DXVK](https://github.com/doitsujin/dxvk) (the [Direct3D 8 frontend](src/d3d8) and utility code via DXMT, [zlib/libpng license](docs/licenses/dxvk.txt)), [Wine](https://www.winehq.org), [LLVM](https://llvm.org), Microsoft's [DirectX specifications](https://microsoft.github.io/DirectX-Specs/) and [DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler), Apple's [Metal documentation](https://developer.apple.com/documentation/metal), [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton), and [Mesa](https://www.mesa3d.org).
 
 ## License
 
