@@ -721,9 +721,10 @@ private:
   bool confine_cursor_ = false;
   bool hide_cursor_ = false;
   bool cursor_suspended_ = false;
+  UINT_PTR cursor_timer_ = 0;
   RECT cursor_clip_{};
   HCURSOR saved_cursor_ = nullptr;
-  void update_borderless_cursor(HWND window, bool active);
+  void update_borderless_cursor(HWND window, bool active, bool defer_clip = true);
   bool styles_saved_ = false;
   bool focus_subclassed_ = false;
   // the focus window's application is not the active one, as WM_ACTIVATEAPP told it
