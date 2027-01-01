@@ -1,0 +1,7 @@
+; Adapted for Mullion from DXVK e4fd172b, src/d3d8. See docs/licenses/dxvk.txt.
+LIBRARY D3D8.DLL
+EXPORTS
+  ValidatePixelShader @ 2
+  ValidateVertexShader @ 3
+  DebugSetMute=D3D8DebugSetMute @ 4
+  Direct3DCreate8 @ 5
