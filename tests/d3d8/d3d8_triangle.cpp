@@ -150,19 +150,24 @@ static bool check_frame(IDirect3DDevice8 *device, IDirect3DTexture8 *texture,
   return true;
 }
 
-static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image) {
-  // vs_1_1, mov oPos, v0. These clip coordinates place the triangle at the same
-  // pixels.
+static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image,
+                         DWORD version) {
+  // mov oPos, v0. Both shader versions must draw the same pixels.
   const DWORD decl[] = {D3DVSD_STREAM(0),
                         D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT4),
                         D3DVSD_END()};
-  const DWORD vs[] = {D3DVS_VERSION(1, 1), D3DSIO_MOV, 0xc00f0000, 0x90e40000,
-                      D3DSIO_END};
+  const DWORD vs[] = {version, D3DSIO_MOV, 0xc00f0000, 0x90e40000, D3DSIO_END};
   const float triangle[][4] = {{-0.875f, 0.875f, 0.5f, 1},
                                {0.875f, 0.875f, 0.5f, 1},
                                {-0.875f, -0.875f, 0.5f, 1}};
   DWORD vertex = 0;
   CHECK(device->CreateVertexShader(decl, vs, &vertex, 0));
+  DWORD copy[sizeof(vs) / sizeof(DWORD)]{}, size = sizeof(copy);
+  CHECK(device->GetVertexShaderFunction(vertex, copy, &size));
+  if (size != sizeof(vs) || std::memcmp(copy, vs, size)) {
+    printf("failed: vertex shader %#lx did not round trip\n", version);
+    return false;
+  }
   CHECK(device->SetVertexShader(vertex));
 
   // D3D8.1 ps_1_4, mov r0, c0. A shader handle must override the fixed-function
@@ -265,11 +270,11 @@ static bool draw(HWND window, HMODULE runtime) {
 
   if (!check_declaration(device.Get()) || !set_stages(device.Get()))
     return false;
-  for (DWORD color : {0xff00ff00u, 0xffff0000u}) {
-    if (!check_frame(device.Get(), texture.Get(), image.Get(), color))
-      return false;
-  }
-  if (!check_shader(device.Get(), image.Get()) || !check_locks(device.Get()) ||
+  if (!check_frame(device.Get(), texture.Get(), image.Get(), 0xff00ff00) ||
+      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 0)) ||
+      !check_frame(device.Get(), texture.Get(), image.Get(), 0xffff0000) ||
+      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 1)) ||
+      !check_locks(device.Get()) ||
       !check_reset(device.Get(), params, texture.Get(), image.Get()))
     return false;
   texture.Reset();
