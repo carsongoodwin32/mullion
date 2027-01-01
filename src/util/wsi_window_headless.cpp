@@ -33,6 +33,8 @@ bool setWindowMode(HMONITOR hMonitor, HWND hWindow, const WsiMode &mode) {
   return false;
 }
 
+void setWindowPresentRect(HWND, RECT) {}
+
 bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindow,
                          MullionWindowState *pState,
                          [[maybe_unused]] bool modeSwitch) {

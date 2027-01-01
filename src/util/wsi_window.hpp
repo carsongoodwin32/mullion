@@ -48,6 +48,9 @@ bool resizeWindow(HWND hWindow, MullionWindowState *pState, uint32_t width,
  */
 bool setWindowMode(HMONITOR hMonitor, HWND hWindow, const WsiMode &mode);
 
+// Wine uses this rectangle for the visible window independently of its Win32 bounds.
+void setWindowPresentRect(HWND hWindow, RECT rect);
+
 /**
  * \brief Enter fullscreen mode for a window & monitor
  *

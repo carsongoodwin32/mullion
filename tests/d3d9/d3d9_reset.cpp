@@ -131,6 +131,26 @@ main() {
     CHECK(device->GetSwapChain(0, &chain));
     CHECK(chain->GetPresentParameters(&got));
     expect(got.Windowed == FALSE, "Reset to fullscreen left a windowed chain");
+
+    // Switch from the scaled chain to a real display mode when the adapter supports it.
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    mode.dmPelsWidth = 800;
+    mode.dmPelsHeight = 600;
+    mode.dmBitsPerPel = 32;
+    if (GetMonitorInfoW(d3d9->GetAdapterMonitor(0), &monitor) &&
+        ChangeDisplaySettingsExW(monitor.szDevice, &mode, nullptr, CDS_TEST, nullptr) == DISP_CHANGE_SUCCESSFUL) {
+      fullscreen.BackBufferWidth = mode.dmPelsWidth;
+      fullscreen.BackBufferHeight = mode.dmPelsHeight;
+      CHECK(device->Reset(&fullscreen));
+      RECT rect{};
+      expect(GetWindowRect(window, &rect) && rect.left == monitor.rcMonitor.left && rect.top == monitor.rcMonitor.top &&
+                 rect.right - rect.left == 800 && rect.bottom - rect.top == 600,
+             "fullscreen Reset did not place the window at the adapter origin with the new mode's size");
+    }
     CHECK(device->Reset(&present));
   }
   {

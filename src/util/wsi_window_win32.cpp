@@ -132,6 +132,15 @@ bool setWindowMode(HMONITOR hMonitor, HWND hWindow, const WsiMode &mode) {
   return setMonitorDisplayMode(hMonitor, &devMode);
 }
 
+void setWindowPresentRect(HWND hWindow, RECT rect) {
+  D3DKMT_ESCAPE escape = {};
+  escape.Type = D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE;
+  escape.pPrivateDriverData = &rect;
+  escape.PrivateDriverDataSize = sizeof(rect);
+  escape.hContext = HandleToUlong(hWindow);
+  D3DKMTEscape(&escape);
+}
+
 bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindow,
                          MullionWindowState *pState,
                          [[maybe_unused]] bool modeSwitch) {
@@ -139,12 +148,7 @@ bool enterFullscreenMode(HMONITOR hMonitor, HWND hWindow,
   if (!getDesktopCoordinates(hMonitor, &rect))
     return false;
 
-  D3DKMT_ESCAPE escape = {};
-  escape.Type = D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE;
-  escape.pPrivateDriverData = &rect;
-  escape.PrivateDriverDataSize = sizeof(rect);
-  escape.hContext = HandleToUlong(hWindow);
-  D3DKMTEscape(&escape);
+  setWindowPresentRect(hWindow, rect);
 
   // Change the window flags to remove the decoration etc.
   LONG style = ::GetWindowLongW(hWindow, GWL_STYLE);
@@ -183,13 +187,7 @@ bool leaveFullscreenMode(HWND hWindow, MullionWindowState *pState,
     ::SetWindowLongW(hWindow, GWL_EXSTYLE, pState->exstyle);
   }
 
-  RECT empty = {};
-  D3DKMT_ESCAPE escape = {};
-  escape.Type = D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE;
-  escape.pPrivateDriverData = &empty;
-  escape.PrivateDriverDataSize = sizeof(empty);
-  escape.hContext = HandleToUlong(hWindow);
-  D3DKMTEscape(&escape);
+  setWindowPresentRect(hWindow, {});
 
   // Restore window position and apply the style
   UINT flags = SWP_FRAMECHANGED | SWP_NOACTIVATE;
@@ -259,12 +257,7 @@ bool updateFullscreenWindow(HMONITOR hMonitor, HWND hWindow, MullionWindowState 
     ::SetWindowLongW(hWindow, GWL_EXSTYLE, exstyle & ~fullscreen_exstyle_mask);
   }
 
-  D3DKMT_ESCAPE escape = {};
-  escape.Type = D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE;
-  escape.pPrivateDriverData = &bounds;
-  escape.PrivateDriverDataSize = sizeof(bounds);
-  escape.hContext = HandleToUlong(hWindow);
-  D3DKMTEscape(&escape);
+  setWindowPresentRect(hWindow, bounds);
 
   // In D3D9, changing display modes re-forces the window
   // to become top most, whereas in DXGI, it does not.

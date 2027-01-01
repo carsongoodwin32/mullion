@@ -610,6 +610,12 @@ MTLD3D9Device::fullscreen_monitor_rect() const {
     if (GetMonitorInfoW(monitor, &info))
       rect = info.rcMonitor;
   }
+  // Monitor bounds can still describe the desktop after a successful mode switch. Keep the adapter's
+  // origin and use the new mode's size. Unsupported modes still scale to the full monitor.
+  if (mode_changed_ && !present_.Windowed) {
+    rect.right = rect.left + LONG(present_.BackBufferWidth);
+    rect.bottom = rect.top + LONG(present_.BackBufferHeight);
+  }
   return rect;
 }
 
@@ -692,6 +698,8 @@ MTLD3D9Device::apply_fullscreen_window_state(bool fullscreen) {
       SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
     }
     const RECT monitor = fullscreen_monitor_rect();
+    // DXGI may have set Wine's presentation rectangle from the old desktop bounds.
+    wsi::setWindowPresentRect(device_hwnd, monitor);
     fullscreen_restore_used_ = false;
     SetWindowPos(device_hwnd, extended_ ? HWND_TOP : HWND_TOPMOST, monitor.left, monitor.top,
                  monitor.right - monitor.left, monitor.bottom - monitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
