@@ -827,6 +827,18 @@ main() {
     CHECK(device->EndScene());
     expect_pixel(kClient / 2, kClient / 2, D3DCOLOR_XRGB(0, 0, 255),
                  "the second stage did not sample the coordinate set its TEXCOORDINDEX named");
+    // Both stages sample set 1. Modulating green by green stays green, while sampling set 0 or 2 gives black.
+    CHECK(device->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1));
+    CHECK(device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_MODULATE));
+    CHECK(device->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_CURRENT));
+    CHECK(device->Clear(0, nullptr, D3DCLEAR_TARGET, kClear, 1.0f, 0));
+    CHECK(device->BeginScene());
+    CHECK(device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, vertices, sizeof(ThreeSetVertex)));
+    CHECK(device->EndScene());
+    expect_pixel(kClient / 2, kClient / 2, D3DCOLOR_XRGB(0, 255, 0),
+                 "two texture stages did not share the same coordinate set");
+    CHECK(device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    CHECK(device->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 2));
     // the same draw through a declaration whose position, three coordinate sets and colour sit at offsets of their
     // own: the gather reads the declaration's elements rather than the format's canonical order
     struct DeclVertex {

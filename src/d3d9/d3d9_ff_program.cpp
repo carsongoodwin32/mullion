@@ -412,10 +412,19 @@ private:
     p_.op(D3DSIO_EXP, Dest(kFog, kX), -d);
   }
 
+  // Multiple stages can select the same coordinate set. Declare its input once and transform it per stage.
+  Register
+  texcoord(UINT set) {
+    auto &reg = texcoords_[set];
+    if (!reg)
+      reg = input(D3DDECLUSAGE_TEXCOORD, set);
+    return *reg;
+  }
+
   void
   coordinate(const FixedVertexKey::Coordinate &from, Register out) {
     if (from.source == Generated::Attribute && key_.screen) {
-      const Register value = input(D3DDECLUSAGE_TEXCOORD, from.set);
+      const Register value = texcoord(from.set);
       p_.mov(out, value);
       if (from.projected)
         p_.mov(Dest(out, kW), Source(value).component(from.count - 1));
@@ -427,7 +436,7 @@ private:
     switch (from.source) {
     case Generated::Attribute:
       width = from.width;
-      p_.mov(Dest(value, (1u << width) - 1), input(D3DDECLUSAGE_TEXCOORD, from.set));
+      p_.mov(Dest(value, (1u << width) - 1), texcoord(from.set));
       break;
     case Generated::Normal:
       p_.mov(Dest(value, kXYZ), normal_);
@@ -485,6 +494,7 @@ private:
   Program p_;
   UINT inputs_ = 0;
   std::optional<Register> diffuse_, specular_;
+  std::optional<Register> texcoords_[kFixedStages];
   Register eye_, normal_;
 };
 
