@@ -68,13 +68,9 @@ namespace mullion {
         D3DFORMAT   AdapterFormat,
         D3DFORMAT   BackBufferFormat,
         BOOL        bWindowed) {
-      // D3D8 adheres to the stricter fullscreen adapter and back buffer format
-      // validations, so generally ignore the bWindowed value and use FALSE.
-      //
-      // The only exception to this rule is D3DFMT_X1R5G5B5, which is available
-      // as a windowed back buffer format for the same adapter format.
-      const BOOL windowed = AdapterFormat    == D3DFMT_X1R5G5B5 &&
-                            BackBufferFormat == D3DFMT_X1R5G5B5 ? bWindowed : FALSE;
+      // Matching formats can be presented in a window even without a fullscreen mode
+      // (e.g. R5G6B5 on a 32-bit desktop). Keep D3D8's stricter checks for conversions.
+      const BOOL windowed = bWindowed && AdapterFormat == BackBufferFormat;
 
       return m_d3d9->CheckDeviceType(
         Adapter,

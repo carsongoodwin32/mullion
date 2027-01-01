@@ -144,6 +144,10 @@ namespace mullion {
       D3DCUBEMAP_FACES    Face,
       UINT                Level,
       IDirect3DSurface8** ppSurfaceLevel) {
+    if (UINT(Face) >= CUBE_FACES || Level >= GetLevelCount()) {
+      InitReturnPtr(ppSurfaceLevel);
+      return D3DERR_INVALIDCALL;
+    }
     return GetSubresource((Level * CUBE_FACES) + Face, ppSurfaceLevel);
   }
 
@@ -153,16 +157,17 @@ namespace mullion {
           D3DLOCKED_RECT* pLockedRect,
           const RECT* pRect,
           DWORD Flags) {
-    return GetD3D9()->LockRect(
-      static_cast<d3d9::D3DCUBEMAP_FACES>(Face),
-      Level,
-      reinterpret_cast<d3d9::D3DLOCKED_RECT*>(pLockedRect),
-      pRect,
-      Flags);
+    // The face and surface entry points share one lock, including the
+    // D3D8 error on a second unlock that D3D9's cube interface accepts.
+    Com<IDirect3DSurface8> surface;
+    HRESULT hr = GetCubeMapSurface(Face, Level, &surface);
+    return FAILED(hr) ? hr : surface->LockRect(pLockedRect, pRect, Flags);
   }
 
   HRESULT STDMETHODCALLTYPE D3D8TextureCube::UnlockRect(D3DCUBEMAP_FACES Face, UINT Level) {
-    return GetD3D9()->UnlockRect(static_cast<d3d9::D3DCUBEMAP_FACES>(Face), Level);
+    Com<IDirect3DSurface8> surface;
+    HRESULT hr = GetCubeMapSurface(Face, Level, &surface);
+    return FAILED(hr) ? hr : surface->UnlockRect();
   }
 
   HRESULT STDMETHODCALLTYPE D3D8TextureCube::AddDirtyRect(D3DCUBEMAP_FACES Face, const RECT* pDirtyRect) {
