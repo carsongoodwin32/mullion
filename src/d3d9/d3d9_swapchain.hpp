@@ -8,6 +8,24 @@ namespace mullion::d3d9 {
 
 class MTLD3D9Device;
 
+// Like DXVK's D3D9SwapChainEx, retain the application's back buffer format
+// and convert at Present. The Metal layer can show BGRA8 but not packed 16-bit colour.
+inline D3DFORMAT presentation_format(D3DFORMAT format) {
+  switch (format) {
+  case D3DFMT_R5G6B5:
+  case D3DFMT_X1R5G5B5:
+  case D3DFMT_A1R5G5B5:
+    return D3DFMT_X8R8G8B8;
+  default:
+    return format;
+  }
+}
+
+inline bool separate_back_buffers(const D3DPRESENT_PARAMETERS &p) {
+  return p.MultiSampleType != D3DMULTISAMPLE_NONE || p.SwapEffect == D3DSWAPEFFECT_COPY ||
+         presentation_format(p.BackBufferFormat) != p.BackBufferFormat;
+}
+
 class MTLD3D9SwapChain final : private Object9, public IDirect3DSwapChain9Ex {
 public:
   MTLD3D9SwapChain(MTLD3D9Device &device, bool additional);
@@ -42,7 +60,7 @@ private:
   HRESULT ensure_buffer(UINT index);
   bool held_buffers() const;
   void release_buffers();
-  HRESULT rotate_multisampled();
+  HRESULT rotate_back_buffers();
   HRESULT copy_to_front(const RECT *source, const RECT *destination, HWND window);
 
   MTLD3D9Device &device_;

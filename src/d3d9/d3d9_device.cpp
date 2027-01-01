@@ -38,7 +38,7 @@ bool valid_swap_chain(const D3DPRESENT_PARAMETERS &p, bool extended) {
 
 // buffer zero is shown next. DISCARD releases only the buffer that was shown, not the rest of the queue.
 UINT presentation_buffers(const D3DPRESENT_PARAMETERS &p) {
-  if (p.MultiSampleType != D3DMULTISAMPLE_NONE || p.SwapEffect == D3DSWAPEFFECT_COPY)
+  if (separate_back_buffers(p))
     return 1;
   return 1 + std::max<UINT>(p.BackBufferCount, 1);
 }
@@ -341,7 +341,8 @@ MTLD3D9Device::reset_chain(D3DPRESENT_PARAMETERS *parameters) {
       if (!parameters->Windowed && !present_.Windowed && FAILED(dxgi->ResizeTarget(&mode)))
         return D3DERR_INVALIDCALL;
     }
-    hr = dxgi->ResizeBuffers(presentation_buffers(*parameters), width, height, dxgi_format, 0);
+    const DXGI_FORMAT front = to_dxgi_format(presentation_format(format));
+    hr = dxgi->ResizeBuffers(presentation_buffers(*parameters), width, height, front, 0);
     if (FAILED(hr)) {
       ERR("D3D9: the chain did not resize: 0x", std::hex, hr);
       return D3DERR_INVALIDCALL;
@@ -496,7 +497,7 @@ MTLD3D9Device::GetGammaRamp(UINT swap_chain, D3DGAMMARAMP *ramp) {
 
 HRESULT
 MTLD3D9Device::create_chain(D3DPRESENT_PARAMETERS &p, IDirect3DSwapChain9 **additional) {
-  const DXGI_FORMAT format = to_dxgi_format(p.BackBufferFormat);
+  const DXGI_FORMAT format = to_dxgi_format(presentation_format(p.BackBufferFormat));
   if (!p.hDeviceWindow)
     p.hDeviceWindow = additional ? present_hwnd() : window_;
   if (format == DXGI_FORMAT_UNKNOWN || !IsWindow(p.hDeviceWindow))
@@ -568,9 +569,10 @@ MTLD3D9Device::create_chain(D3DPRESENT_PARAMETERS &p, IDirect3DSwapChain9 **addi
 // mouse by. a size the display has no mode of is scaled to the screen
 void
 MTLD3D9Device::change_display_mode(const D3DPRESENT_PARAMETERS &p) {
+  const uint32_t bits = p.BackBufferFormat == D3DFMT_R5G6B5 ? 16 : 32;
   if (p.Windowed || !wsi::setWindowMode(
                         direct3d_->GetAdapterMonitor(adapter_ordinal_), p.hDeviceWindow,
-                        {p.BackBufferWidth, p.BackBufferHeight, {p.FullScreen_RefreshRateInHz, 1}, 32, false}
+                        {p.BackBufferWidth, p.BackBufferHeight, {p.FullScreen_RefreshRateInHz, 1}, bits, false}
                     ))
     return restore_display_mode();
   mode_changed_ = true;
@@ -1027,8 +1029,12 @@ MTLD3D9Device::display_mode(D3DDISPLAYMODE *mode) {
   HRESULT hr = direct3d_->GetAdapterDisplayMode(adapter_ordinal_, mode);
   // full screen, the mode is the back buffer's, one the display has not included (Wine device.c test_display_modes)
   if (SUCCEEDED(hr) && !present_.Windowed && width_ && height_) {
+    if ((mode->Width != width_ || mode->Height != height_) && present_.FullScreen_RefreshRateInHz)
+      mode->RefreshRate = present_.FullScreen_RefreshRateInHz;
     mode->Width = width_;
     mode->Height = height_;
+    if (present_.BackBufferFormat == D3DFMT_R5G6B5)
+      mode->Format = D3DFMT_R5G6B5;
   }
   return hr;
 }

@@ -31,7 +31,11 @@ The `D3DPERF_*` calls do nothing a frame can observe. `BeginEvent` and `EndEvent
 
 # Presentation
 
-`CreateDevice` of `D3DDEVTYPE_HAL` makes a Direct3D 11 device on the adapter and a flip model discard chain of at least two buffers. `Windowed` `FALSE` is not refused. `create_chain` passes a `DXGI_SWAP_CHAIN_FULLSCREEN_DESC` with `Windowed` `FALSE`, and `Reset` calls `SetFullscreenState` to enter and to leave. `tests/d3d9/d3d9_extra.cpp` resets to fullscreen and back to windowed.
+The adapter lists progressive 32-bit modes as `X8R8G8B8` and 16-bit modes as `R5G6B5`. Each list keeps the host's refresh rates, highest first per resolution. When a nonempty list lacks 640×480, it includes a scaled 640×480 mode at 60 Hz. The desktop can keep its own resolution and refresh rate.
+
+`R5G6B5`, `X1R5G5B5` and `A1R5G5B5` back buffers retain their packed storage for rendering, locks and readback. `Present` converts to BGRA8 for Metal. The 1555 formats are windowed back buffer formats only. `tests/d3d9/d3d9_present.cpp` checks mode enumeration, packed pixels, buffer rotation and front buffer colours.
+
+`CreateDevice` of `D3DDEVTYPE_HAL` makes a Direct3D 11 device on the adapter and a DXGI presentation chain. `Windowed` `FALSE` is not refused. `create_chain` passes a `DXGI_SWAP_CHAIN_FULLSCREEN_DESC` with `Windowed` `FALSE`, and `Reset` calls `SetFullscreenState` to enter and to leave. `tests/d3d9/d3d9_extra.cpp` resets to fullscreen and back to windowed.
 
 `Reset` accepts `D3DSWAPEFFECT_DISCARD`, `D3DSWAPEFFECT_FLIP`, `D3DSWAPEFFECT_COPY`, and `D3DSWAPEFFECT_FLIPEX` (value 5). `FLIP` presents as `DISCARD` does. `COPY` keeps the presented frame in the back buffer. A width or height of 0 is the window client area. `D3DFMT_UNKNOWN` is `D3DFMT_X8R8G8B8`. On return, `BackBufferCount`, `BackBufferWidth`, `BackBufferHeight` and `BackBufferFormat` are those of the chain, as Windows writes them. A live reference on the implicit back buffer or on a depth stencil surface is `D3DERR_INVALIDCALL` and the chain is unchanged. State is lost. Managed textures are put back. `tests/d3d9/d3d9_reset.cpp`, `tests/d3d9/d3d9_chain.cpp`, `tests/d3d9/d3d9_lifecycle.cpp`.
 

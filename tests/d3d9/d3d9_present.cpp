@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 using Microsoft::WRL::ComPtr;
 
@@ -116,6 +117,28 @@ int main(int argc, char **argv) {
   CHECK(d3d9->CheckDeviceType(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_X8R8G8B8, FALSE));
   expect(d3d9->CheckDeviceType(0, D3DDEVTYPE_REF, D3DFMT_X8R8G8B8, D3DFMT_X8R8G8B8, TRUE) == D3DERR_INVALIDCALL,
          "a device this build is not is reported as one it is");
+
+  // Both formats use the same mode list API. Each resolution has distinct rates, highest first.
+  for (D3DFORMAT format : {D3DFMT_X8R8G8B8, D3DFMT_R5G6B5}) {
+    const UINT count = d3d9->GetAdapterModeCount(0, format);
+    if (!count && format == D3DFMT_R5G6B5)
+      continue;
+    CHECK(d3d9->CheckDeviceType(0, D3DDEVTYPE_HAL, format, format, FALSE));
+    bool vga = false;
+    D3DDISPLAYMODE previous{};
+    for (UINT i = 0; i < count; ++i) {
+      D3DDISPLAYMODE current{};
+      CHECK(d3d9->EnumAdapterModes(0, format, i, &current));
+      expect(current.Format == format, "mode returned for the wrong format");
+      if (current.Width == previous.Width && current.Height == previous.Height)
+        expect(current.RefreshRate < previous.RefreshRate, "duplicate or unordered refresh rate");
+      vga |= current.Width == 640 && current.Height == 480;
+      previous = current;
+    }
+    expect(vga, "missing 640x480 mode");
+    expect(d3d9->EnumAdapterModes(0, format, count, &previous) == D3DERR_INVALIDCALL, "mode beyond the list");
+  }
+  expect(!d3d9->GetAdapterModeCount(0, D3DFMT_X1R5G5B5), "unexpected X1R5G5B5 modes");
 
   // the window a device presents to
   const UINT client = 192;
@@ -246,6 +269,54 @@ int main(int argc, char **argv) {
   expect(device->TestCooperativeLevel() == S_OK, "the device is not cooperative after its frames");
   expect(device->GetBackBuffer(0, 1, D3DBACKBUFFER_TYPE_MONO, nullptr) == D3DERR_INVALIDCALL,
          "a back buffer this chain does not have is handed out");
+
+  // D3D9 keeps the packed pixels through a reset and buffer rotation. The
+  // front buffer must contain the expanded colours in presentation order.
+  ComPtr<IDirect3DSurface9> front;
+  CHECK(device->CreateOffscreenPlainSurface(client, client, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &front, nullptr));
+  for (D3DFORMAT format : {D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5}) {
+    CHECK(d3d9->CheckDeviceType(0, D3DDEVTYPE_HAL, mode.Format, format, TRUE));
+    present.BackBufferFormat = format;
+    present.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+    present.BackBufferCount = 2;
+    CHECK(device->Reset(&present));
+    CHECK(chain->GetPresentParameters(&chain_parameters));
+    expect(chain_parameters.BackBufferFormat == format, "reset changed the back buffer format");
+    const WORD mask = format == D3DFMT_R5G6B5 ? 0xffff : 0x7fff;
+    const WORD packed[] = {WORD(format == D3DFMT_R5G6B5 ? 0x07e0 : 0x03e0), 0x001f};
+    const DWORD expanded[] = {0x00ff00, 0x0000ff};
+    for (UINT i = 0; i < 2; ++i) {
+      ComPtr<IDirect3DSurface9> back;
+      CHECK(device->GetBackBuffer(0, i, D3DBACKBUFFER_TYPE_MONO, &back));
+      D3DSURFACE_DESC desc{};
+      CHECK(back->GetDesc(&desc));
+      expect(desc.Format == format, "wrong packed back buffer format");
+      CHECK(device->ColorFill(back.Get(), nullptr, 0xff000000 | expanded[i]));
+      D3DLOCKED_RECT bits{};
+      CHECK(back->LockRect(&bits, nullptr, D3DLOCK_READONLY));
+      const WORD value = *static_cast<const WORD *>(bits.pBits);
+      CHECK(back->UnlockRect());
+      expect((value & mask) == packed[i], "wrong packed back buffer texel");
+    }
+    for (DWORD colour : expanded) {
+      CHECK(device->Present(nullptr, nullptr, nullptr, nullptr));
+      CHECK(device->GetFrontBufferData(0, front.Get()));
+      D3DLOCKED_RECT bits{};
+      CHECK(front->LockRect(&bits, nullptr, D3DLOCK_READONLY));
+      const DWORD value = *static_cast<const DWORD *>(bits.pBits);
+      CHECK(front->UnlockRect());
+      expect((value & 0xffffff) == colour, "wrong front buffer conversion or rotation");
+      if (read_window) {
+        const float rgb[] = {0.0f, float(colour == 0x00ff00), float(colour == 0x0000ff)};
+        expect(window_shows(window, rgb), "window did not show the expanded colour");
+      }
+    }
+  }
+  present.BackBufferFormat = D3DFMT_X8R8G8B8;
+  present.BackBufferCount = 1;
+  present.Flags = 0;
+  CHECK(device->Reset(&present));
+  CHECK(device->Present(nullptr, nullptr, nullptr, nullptr));
 
   chain.Reset();
   device.Reset();
