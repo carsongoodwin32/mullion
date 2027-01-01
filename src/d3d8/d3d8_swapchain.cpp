@@ -3,6 +3,24 @@
 
 namespace mullion {
 
+  // UT2004 passes explicit full rectangles on a windowed DISCARD chain.
+  // D3D9 requires null rectangles here. Only substitute them when equivalent.
+  bool IsFullWindowPresent(d3d9::IDirect3DSwapChain9* chain,
+                           const RECT* src, const RECT* dst, HWND window) {
+    d3d9::D3DPRESENT_PARAMETERS params;
+    if (FAILED(chain->GetPresentParameters(&params)) || !params.Windowed
+        || params.SwapEffect != d3d9::D3DSWAPEFFECT_DISCARD)
+      return false;
+
+    RECT buffer = { 0, 0, LONG(params.BackBufferWidth), LONG(params.BackBufferHeight) };
+    if (src && !EqualRect(src, &buffer))
+      return false;
+
+    RECT client;
+    return !dst || (GetClientRect(window ? window : params.hDeviceWindow, &client)
+                 && EqualRect(dst, &client));
+  }
+
   D3D8SwapChain::D3D8SwapChain(
           D3D8Device*                      pDevice,
           D3DPRESENT_PARAMETERS*           pPresentationParameters,
@@ -12,6 +30,9 @@ namespace mullion {
   }
 
   HRESULT STDMETHODCALLTYPE D3D8SwapChain::Present(const RECT *src, const RECT *dst, HWND hWnd, const RGNDATA *dirtyRegion) {
+    if ((src || dst) && !dirtyRegion && IsFullWindowPresent(GetD3D9(), src, dst, hWnd))
+      src = dst = nullptr;
+
     return GetD3D9()->Present(src, dst, hWnd, dirtyRegion, 0);
   }
 

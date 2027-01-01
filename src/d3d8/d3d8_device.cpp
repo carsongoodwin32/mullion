@@ -224,6 +224,13 @@ namespace mullion {
     if (target && !IsWindow(target))
       return D3DERR_INVALIDCALL;
 
+    if ((pSourceRect || pDestRect) && !pDirtyRegion) {
+      Com<d3d9::IDirect3DSwapChain9> chain;
+      if (SUCCEEDED(GetD3D9()->GetSwapChain(0, &chain))
+          && IsFullWindowPresent(chain.ptr(), pSourceRect, pDestRect, target))
+        pSourceRect = pDestRect = nullptr;
+    }
+
     return GetD3D9()->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
   }
 
