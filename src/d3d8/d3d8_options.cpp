@@ -55,12 +55,12 @@ namespace mullion {
   }
 
   D3D8Options::D3D8Options(const Config& config) {
-    auto forceVsDeclStr           = config.getOption<std::string>("d3d8.forceVsDecl",             "");
+    auto forceVsDeclStr           = config.getOption<std::string>("d3d8.forceVsDecl", "");
 
-    this->placeP8InScratch        = config.getOption<bool>       ("d3d8.placeP8InScratch",        false);
-    this->forceLegacyBuffers      = config.getOption<bool>       ("d3d8.forceLegacyBuffers",      false);
-    this->shadowPerspectiveDivide = config.getOption<bool>       ("d3d8.shadowPerspectiveDivide", false);
-    this->textureUAFGuard         = config.getOption<bool>       ("d3d8.textureUAFGuard",         false);
+    this->placeP8InScratch        = config.getOption<bool>("d3d8.placeP8InScratch", false);
+    this->forceLegacyBuffers      = config.getOption<bool>("d3d8.forceLegacyBuffers", false);
+    this->shadowPerspectiveDivide = config.getOption<bool>("d3d8.shadowPerspectiveDivide", false);
+    this->textureUAFGuard         = config.getOption<bool>("d3d8.textureUAFGuard", false);
 
     parseVsDecl(forceVsDeclStr);
   }
