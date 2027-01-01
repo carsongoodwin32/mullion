@@ -46,6 +46,35 @@ class Install(unittest.TestCase):
         return subprocess.run(["sh", self.release / "install.sh", "--crossover", *arguments], capture_output=True,
                               text=True, cwd=self.home, env={**self.env, **locations})
 
+    def test_d3d8_in_arm_bottle(self):
+        conf = self.bottle("Eight", '[Bottle]\n"WineArch" = "arm64"\n')
+        system = conf.parent / "drive_c/windows/system32"
+        system.mkdir(parents=True)
+        library = self.release / "aarch64-windows/d3d8.dll"
+        link = system / "d3d8.dll"
+        for version in ["first", "second"]:
+            library.write_text(version)
+            done = self.install("Eight", "CrossOver.app")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.read_text(), version)
+        link.unlink()
+        link.write_text("existing")
+        self.assertEqual(self.install("Eight", "CrossOver.app").returncode, 0)
+        self.assertEqual(link.read_text(), "existing")
+        link.unlink()
+        link.symlink_to(system / "missing")
+        self.assertEqual(self.install("Eight", "CrossOver.app").returncode, 0)
+        self.assertEqual(os.readlink(link), str(system / "missing"))
+
+    def test_d3d8_keeps_other_bottles(self):
+        (self.release / "aarch64-windows/d3d8.dll").write_text("arm")
+        conf = self.bottle("Intel", '[Bottle]\n"WineArch" = "win64"\n')
+        system = conf.parent / "drive_c/windows/system32"
+        system.mkdir(parents=True)
+        self.assertEqual(self.install("Intel", "CrossOver.app").returncode, 0)
+        self.assertEqual(list(system.iterdir()), [])
+
     def test_relative_app(self):
         self.bottle("Steam", "[Bottle]\n")
         app = self.home / "My Apps/CrossOver Beta.app"
@@ -120,11 +149,16 @@ exec /bin/mv "$@"
                 if existing:
                     self.assertEqual(self.install(name, "CrossOver.app").returncode, 0)
                     (root / "kept").write_text("old")
+                (self.release / "aarch64-windows/d3d8.dll").write_text("arm")
+                conf.write_text(conf.read_text().replace("[Bottle]", '[Bottle]\n"WineArch" = "arm64"'))
+                system = conf.parent / "drive_c/windows/system32"
+                system.mkdir(parents=True)
                 before = conf.read_bytes()
                 done = self.install(name, "CrossOver.app", PATH=f"{self.home}:/usr/bin:/bin", FAIL=failure)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn("injected failure", done.stderr)
                 self.assertEqual(conf.read_bytes(), before)
+                self.assertFalse((system / "d3d8.dll").is_symlink())
                 self.assertEqual(list(conf.parent.glob("cxbottle.conf.mullion*")), [])
                 staging = self.home / "Library/Mullion/Staging"
                 if failure == "restore":
