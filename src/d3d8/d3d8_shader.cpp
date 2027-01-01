@@ -244,8 +244,9 @@ namespace mullion {
 
     std::vector<DWORD>& tokens = pTranslatedVS.function;
 
-    // Copy first token (version)
-    tokens.push_back(pFunction[0]);
+    // D3D9 accepts the VS 1.0 instruction set as VS 1.1. The handle keeps
+    // the caller's original version for GetVertexShaderFunction.
+    tokens.push_back(D3DVS_VERSION(1, 1));
 
     // Insert dcl instructions
     for (UINT vn = 0; vn < D3D8_NUM_VERTEX_INPUT_REGISTERS; vn++) {
