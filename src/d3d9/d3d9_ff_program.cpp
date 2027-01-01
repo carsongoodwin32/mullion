@@ -309,8 +309,8 @@ private:
     const Register ambient = p_.temp(), diffuse = p_.temp(), specular = p_.temp(), to_eye = p_.temp();
     p_.mov(ambient, reg(VR::kAmbient));
     p_.mov(diffuse, p_.zero());
-    p_.mov(specular, p_.zero());
     if (lighting.specular) {
+      p_.mov(specular, p_.zero());
       if (lighting.local_viewer) {
         p_.op(D3DSIO_NRM, Dest(to_eye, kXYZ), -Source(eye_));
       } else {
@@ -375,8 +375,13 @@ private:
     p_.op(D3DSIO_MAD, Dest(diffuse, kXYZ), ambient, material(lighting.ambient_source, VR::kMaterialAmbient), diffuse);
     p_.op(D3DSIO_ADD, Dest(kDiffuse, kXYZ), diffuse, material(lighting.emissive_source, VR::kMaterialEmissive));
     p_.mov(Dest(kDiffuse, kW), surface);
-    p_.op(D3DSIO_MUL, Dest(kSpecular, kXYZ), specular, material(lighting.specular_source, VR::kMaterialSpecular));
-    p_.mov(Dest(kSpecular, kW), p_.zero());
+    if (lighting.specular) {
+      p_.op(D3DSIO_MUL, Dest(kSpecular, kXYZ), specular, material(lighting.specular_source, VR::kMaterialSpecular));
+      p_.mov(Dest(kSpecular, kW), p_.zero());
+    } else {
+      // A pixel shader can still read COLOR1 when the lights supply no specular term.
+      p_.mov(kSpecular, specular_ ? Source(*specular_) : p_.zero());
+    }
   }
 
   void

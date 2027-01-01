@@ -752,7 +752,26 @@ main() {
                  (int)(one.result & 0xFF), 2,
                  "D3DRS_COLORVERTEX did not take a material term from the source it names");
     }
+    // With specular lighting off, a pixel shader can still read the vertex's
+    // second colour, regardless of the material source (Wine D3D8 test_specular_shaders).
+    const DWORD ps[] = {D3DPS_VERSION(1, 1), D3DSIO_MOV, 0x800f0000, 0x90e40001, D3DSIO_END}; // mov r0, v1
+    ComPtr<IDirect3DPixelShader9> shader;
+    CHECK(device->CreatePixelShader(ps, &shader));
+    CHECK(device->SetPixelShader(shader.Get()));
     CHECK(device->SetRenderState(D3DRS_COLORVERTEX, TRUE));
+    const ColourVertex quad[] = {{-1, 1, 0.5f, red, green}, {-1, -1, 0.5f, red, green},
+                                 {1, 1, 0.5f, red, green}, {1, -1, 0.5f, red, green}};
+    for (auto source : {D3DMCS_COLOR2, D3DMCS_MATERIAL}) {
+      CHECK(device->SetRenderState(D3DRS_SPECULARMATERIALSOURCE, source));
+      CHECK(begin());
+      CHECK(device->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_SPECULAR));
+      CHECK(device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(quad[0])));
+      CHECK(end());
+      expect(read_frame(), "the specular frame could not be read");
+      CHECK(show());
+      expect_rgb(32, 32, 0, 255, 0, 0, "disabled specular lighting lost the vertex's second colour");
+    }
+    CHECK(device->SetPixelShader(nullptr));
     CHECK(device->SetRenderState(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_MATERIAL));
     CHECK(device->SetRenderState(D3DRS_EMISSIVEMATERIALSOURCE, D3DMCS_MATERIAL));
   }
