@@ -3,6 +3,7 @@
 // depth-stencil surfaces are d3d9_device_targets.cpp's, the geometry a draw reads d3d9_device_draw.cpp's, and the
 // class itself d3d9_device.hpp's.
 #include "d3d9_device.hpp"
+#include "config/config.hpp"
 #include "dxgi_swapchain_interfaces.hpp"
 #include "wsi_monitor.hpp"
 #include "wsi_window.hpp"
@@ -74,6 +75,12 @@ constexpr WCHAR kFocusWndProcProp[] = L"MullionD3D9FocusWndProc";
 
 LRESULT CALLBACK d3d9_focus_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   auto *device = reinterpret_cast<MTLD3D9Device *>(GetPropW(hwnd, kFocusProp));
+  if (device && device->borderless()) {
+    if (device->handle_borderless_message(hwnd, msg, wp, lp))
+      return TRUE;
+    // The game still sees focus changes, but borderless windows never enter the exclusive lost-device path.
+    device = nullptr;
+  }
   // the application's own windows, the device's among them, take the activation from each other without taking the
   // device (Wine device.c test_device_window_reset)
   if (device && msg == WM_ACTIVATEAPP) {
@@ -310,7 +317,7 @@ MTLD3D9Device::reset_chain(D3DPRESENT_PARAMETERS *parameters) {
   if (replace) {
     swap_chain_->dxgi_.Reset();
     if (new_window && !present_.Windowed) {
-      if (parameters->Windowed) {
+      if (parameters->Windowed || borderless_) {
         restore_display_mode();
         apply_fullscreen_window_state(false);
       }
@@ -331,7 +338,8 @@ MTLD3D9Device::reset_chain(D3DPRESENT_PARAMETERS *parameters) {
     if (!parameters->Windowed)
       save_device_window_styles_if_needed();
     change_display_mode(*parameters);
-    if (!(behavior_flags_ & D3DCREATE_NOWINDOWCHANGES) && (!parameters->Windowed || !present_.Windowed)) {
+    if (!borderless_ && !(behavior_flags_ & D3DCREATE_NOWINDOWCHANGES) &&
+        (!parameters->Windowed || !present_.Windowed)) {
       // DXGI takes the window's frame off
       hr = dxgi->SetFullscreenState(!parameters->Windowed, nullptr);
       if (FAILED(hr))
@@ -524,7 +532,7 @@ MTLD3D9Device::create_chain(D3DPRESENT_PARAMETERS &p, IDirect3DSwapChain9 **addi
     save_device_window_styles_if_needed();
   if (!additional)
     change_display_mode(p);
-  const bool dxgi_fullscreen = !p.Windowed && !skip_window_changes;
+  const bool dxgi_fullscreen = !p.Windowed && !skip_window_changes && !borderless_;
   DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen{};
   fullscreen.Windowed = dxgi_fullscreen ? FALSE : TRUE;
   fullscreen.RefreshRate.Numerator = 0;
@@ -570,6 +578,8 @@ MTLD3D9Device::create_chain(D3DPRESENT_PARAMETERS &p, IDirect3DSwapChain9 **addi
 void
 MTLD3D9Device::change_display_mode(const D3DPRESENT_PARAMETERS &p) {
   const uint32_t bits = p.BackBufferFormat == D3DFMT_R5G6B5 ? 16 : 32;
+  if (borderless_)
+    return;
   if (p.Windowed || !wsi::setWindowMode(
                         direct3d_->GetAdapterMonitor(adapter_ordinal_), p.hDeviceWindow,
                         {p.BackBufferWidth, p.BackBufferHeight, {p.FullScreen_RefreshRateInHz, 1}, bits, false}
@@ -678,6 +688,75 @@ MTLD3D9Device::restore_fullscreen_window_if_needed() {
                monitor.bottom - monitor.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
+// ClipCursor affects the whole desktop. Only release a clip that still matches the one we set.
+void
+MTLD3D9Device::update_borderless_cursor(HWND window, bool active) {
+  RECT clip{};
+  if (!active || cursor_suspended_ || GetForegroundWindow() != window || IsIconic(window)) {
+    if (!IsRectEmpty(&cursor_clip_) && GetClipCursor(&clip) && EqualRect(&clip, &cursor_clip_))
+      ClipCursor(nullptr);
+    cursor_clip_ = {};
+    if (saved_cursor_ && !GetCursor())
+      SetCursor(saved_cursor_);
+    saved_cursor_ = nullptr;
+    return;
+  }
+
+  if (confine_cursor_ && GetClientRect(window, &clip) && !IsRectEmpty(&clip)) {
+    MapWindowPoints(window, nullptr, reinterpret_cast<POINT *>(&clip), 2);
+    if (ClipCursor(&clip))
+      cursor_clip_ = clip;
+  }
+  if (hide_cursor_) {
+    if (HCURSOR previous = SetCursor(nullptr))
+      saved_cursor_ = previous;
+  }
+}
+
+bool
+MTLD3D9Device::handle_borderless_message(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+  switch (message) {
+  case WM_ACTIVATEAPP:
+  case WM_ACTIVATE:
+    update_borderless_cursor(window, LOWORD(wp) != 0);
+    break;
+  case WM_SETFOCUS:
+    update_borderless_cursor(window, true);
+    break;
+  case WM_DESTROY:
+    // A later Reset may select another device window after this one has gone.
+    focus_subclassed_ = false;
+    styles_saved_ = false;
+    [[fallthrough]];
+  case WM_KILLFOCUS:
+    update_borderless_cursor(window, false);
+    break;
+  case WM_KEYDOWN:
+    if (wp == 'M' && (GetKeyState(VK_CONTROL) & GetKeyState(VK_SHIFT) & 0x8000)) {
+      if (!(lp & (1u << 30))) {
+        cursor_suspended_ = !cursor_suspended_;
+        update_borderless_cursor(window, true);
+      }
+      return true;
+    }
+    break;
+  case WM_MOUSEMOVE:
+    // A captured pointer can move without a WM_SETCURSOR. Pass the motion through to the game.
+    if (hide_cursor_ && !cursor_suspended_ && GetCursor() && GetForegroundWindow() == window)
+      saved_cursor_ = SetCursor(nullptr);
+    break;
+  case WM_SETCURSOR:
+    // Reassert the override when a notification or another window has replaced the client cursor.
+    if (hide_cursor_ && !cursor_suspended_ && LOWORD(lp) == HTCLIENT && GetForegroundWindow() == window) {
+      if (HCURSOR previous = SetCursor(nullptr))
+        saved_cursor_ = previous;
+      return true;
+    }
+    break;
+  }
+  return false;
+}
+
 void
 MTLD3D9Device::apply_fullscreen_window_state(bool fullscreen) {
   if (behavior_flags_ & D3DCREATE_NOWINDOWCHANGES)
@@ -685,51 +764,66 @@ MTLD3D9Device::apply_fullscreen_window_state(bool fullscreen) {
   HWND device_hwnd = present_.hDeviceWindow ? present_.hDeviceWindow : window_;
   if (!device_hwnd || !IsWindow(device_hwnd))
     return;
-  HWND focus = window_ && IsWindow(window_) ? window_ : device_hwnd;
+  // Borderless cursor events belong to the device window, which can differ from the focus window.
+  HWND focus = !borderless_ && window_ && IsWindow(window_) ? window_ : device_hwnd;
 
   if (fullscreen) {
     save_device_window_styles_if_needed();
-    // Classic D3D9 adds WS_VISIBLE / WS_EX_TOPMOST and, since Windows 10, takes the frame off, which would be drawn
-    // over the picture here (Wine device.c test_window_style).
-    const LONG style = (saved_device_style_ | WS_VISIBLE) & ~WS_OVERLAPPEDWINDOW;
-    const LONG exstyle = (saved_device_exstyle_ & ~WS_EX_OVERLAPPEDWINDOW) | WS_EX_TOPMOST;
-    if (!extended_) {
-      SetWindowLongW(device_hwnd, GWL_STYLE, style);
-      SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
-    }
     const RECT monitor = fullscreen_monitor_rect();
-    // DXGI may have set Wine's presentation rectangle from the old desktop bounds.
-    wsi::setWindowPresentRect(device_hwnd, monitor);
-    fullscreen_restore_used_ = false;
-    SetWindowPos(device_hwnd, extended_ ? HWND_TOP : HWND_TOPMOST, monitor.left, monitor.top,
-                 monitor.right - monitor.left, monitor.bottom - monitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-    if (!extended_) {
-      SetWindowLongW(device_hwnd, GWL_STYLE, style);
-      SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
+    if (borderless_) {
+      SetWindowLongW(device_hwnd, GWL_STYLE, (saved_device_style_ & ~WS_OVERLAPPEDWINDOW) | WS_POPUP | WS_VISIBLE);
+      SetWindowLongW(device_hwnd, GWL_EXSTYLE, saved_device_exstyle_ & ~WS_EX_OVERLAPPEDWINDOW);
+      SetWindowPos(device_hwnd, HWND_NOTOPMOST, monitor.left, monitor.top, monitor.right - monitor.left,
+                   monitor.bottom - monitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    } else {
+      // Classic D3D9 adds WS_VISIBLE / WS_EX_TOPMOST and, since Windows 10, takes the frame off, which would be drawn
+      // over the picture here (Wine device.c test_window_style).
+      const LONG style = (saved_device_style_ | WS_VISIBLE) & ~WS_OVERLAPPEDWINDOW;
+      const LONG exstyle = (saved_device_exstyle_ & ~WS_EX_OVERLAPPEDWINDOW) | WS_EX_TOPMOST;
+      if (!extended_) {
+        SetWindowLongW(device_hwnd, GWL_STYLE, style);
+        SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
+      }
+      // DXGI may have set Wine's presentation rectangle from the old desktop bounds.
+      wsi::setWindowPresentRect(device_hwnd, monitor);
+      fullscreen_restore_used_ = false;
+      SetWindowPos(device_hwnd, extended_ ? HWND_TOP : HWND_TOPMOST, monitor.left, monitor.top,
+                   monitor.right - monitor.left, monitor.bottom - monitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+      if (!extended_) {
+        SetWindowLongW(device_hwnd, GWL_STYLE, style);
+        SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
+      }
     }
 
     // Focus window is always subclassed in exclusive mode, even when it is also the device window (Wine
     // device.c test_wndproc / test_lost_device).
-    if (focus && !focus_subclassed_) {
+    if (focus && !focus_subclassed_ && (!borderless_ || confine_cursor_ || hide_cursor_)) {
       focus_wndproc_ = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(focus, GWLP_WNDPROC,
                                                                    reinterpret_cast<LONG_PTR>(d3d9_focus_wndproc)));
       SetPropW(focus, kFocusProp, this);
       SetPropW(focus, kFocusWndProcProp, reinterpret_cast<HANDLE>(focus_wndproc_));
       focus_subclassed_ = true;
     }
+    if (borderless_ && focus_subclassed_)
+      update_borderless_cursor(device_hwnd, true);
   } else {
     occluded_ = false;
+    if (borderless_ && focus_subclassed_) {
+      update_borderless_cursor(device_hwnd, false);
+      cursor_suspended_ = false;
+    }
     if (styles_saved_) {
       // Classic D3D9: WS_VISIBLE sticks after Reset to windowed, and WS_EX_TOPMOST does on a window that was hidden
       // (Wine device.c test_window_style).
       // D3D9Ex: restore the exact pre-exclusive styles (Wine d3d9ex.c test_window_style).
-      const LONG style = extended_ ? saved_device_style_ : (saved_device_style_ | WS_VISIBLE);
+      const LONG style = extended_ || borderless_ ? saved_device_style_ : (saved_device_style_ | WS_VISIBLE);
       const LONG exstyle =
-          extended_ || (saved_device_style_ & WS_VISIBLE) ? saved_device_exstyle_ : saved_device_exstyle_ | WS_EX_TOPMOST;
+          extended_ || borderless_ || (saved_device_style_ & WS_VISIBLE)
+              ? saved_device_exstyle_ : saved_device_exstyle_ | WS_EX_TOPMOST;
       SetWindowLongW(device_hwnd, GWL_STYLE, style);
       SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
       // D3D9Ex leaves the window the size of the screen for the application to place
-      const RECT rect = extended_ ? fullscreen_monitor_rect() : saved_device_rect_;
+      const RECT rect = extended_ && !borderless_ ? fullscreen_monitor_rect() : saved_device_rect_;
       SetWindowPos(device_hwnd, exstyle & WS_EX_TOPMOST ? HWND_TOPMOST : HWND_NOTOPMOST, rect.left, rect.top,
                    rect.right - rect.left, rect.bottom - rect.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
       SetWindowLongW(device_hwnd, GWL_EXSTYLE, exstyle);
@@ -776,6 +870,10 @@ MTLD3D9Device::init(IDXGIFactory2 *factory) {
   if (to_dxgi_format(present_.BackBufferFormat) == DXGI_FORMAT_UNKNOWN || !hwnd || !IsWindow(hwnd))
     return D3DERR_INVALIDCALL;
 
+  const auto &config = Config::getInstance();
+  borderless_ = config.getOption<bool>("d3d9.borderless", false);
+  confine_cursor_ = borderless_ && config.getOption<bool>("d3d9.confineCursor", false);
+  hide_cursor_ = borderless_ && config.getOption<bool>("d3d9.hideCursor", false);
   factory_ = factory;
   if (HRESULT hr = create_backend(); FAILED(hr))
     return hr;
@@ -906,7 +1004,7 @@ MTLD3D9Device::lost_reason() const {
 bool
 MTLD3D9Device::exclusive_occluded() const {
   const DWORD foreground = foreground_process();
-  return !present_.Windowed && (occluded_ || (foreground && foreground != GetCurrentProcessId()));
+  return !borderless_ && !present_.Windowed && (occluded_ || (foreground && foreground != GetCurrentProcessId()));
 }
 
 HRESULT
@@ -923,7 +1021,7 @@ MTLD3D9Device::TestCooperativeLevel() {
   if (cooperative_ == Cooperative::NotReset)
     return D3DERR_DEVICENOTRESET;
   // Windowed classic devices are not lost when focus moves (Wine device.c).
-  if (present_.Windowed) {
+  if (present_.Windowed || borderless_) {
     cooperative_ = Cooperative::Ok;
     return D3D_OK;
   }
@@ -1020,7 +1118,7 @@ MTLD3D9Device::CheckDeviceState(HWND destination_window) {
     return lost_reason();
   // Wine d3d9 device.c d3d9_device_CheckDeviceState: a windowed chain is never occluded. A fullscreen one is occluded
   // while it does not own the desktop, reported the other way round for a destination that is not its device window.
-  if (present_.Windowed)
+  if (present_.Windowed || borderless_)
     return D3D_OK;
   // Wine compares the destination with the device window as it is: a NULL destination is not the device window, so a
   // healthy device reports it occluded and a hidden one reports it fine (d3d9ex.c test_lost_device passes NULL).

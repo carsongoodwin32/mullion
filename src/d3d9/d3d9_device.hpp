@@ -716,6 +716,14 @@ private:
   void change_display_mode(const D3DPRESENT_PARAMETERS &parameters);
   void restore_display_mode();
   // Fullscreen window management (Wine device.c test_window_style / wndproc).
+  // Borderless preserves the application's fullscreen parameters but uses a windowed DXGI chain.
+  bool borderless_ = false;
+  bool confine_cursor_ = false;
+  bool hide_cursor_ = false;
+  bool cursor_suspended_ = false;
+  RECT cursor_clip_{};
+  HCURSOR saved_cursor_ = nullptr;
+  void update_borderless_cursor(HWND window, bool active);
   bool styles_saved_ = false;
   bool focus_subclassed_ = false;
   // the focus window's application is not the active one, as WM_ACTIVATEAPP told it
@@ -730,6 +738,8 @@ private:
   RECT fullscreen_monitor_rect() const;
 
 public:
+  bool borderless() const { return borderless_; }
+  bool handle_borderless_message(HWND window, UINT message, WPARAM wp, LPARAM lp);
   void notify_focus_lost();
   void notify_focus_gained();
   void restore_fullscreen_window_if_needed();

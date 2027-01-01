@@ -7,6 +7,10 @@ test('d3d9_present', d3d9_present, env : ['MULLION_SHADER_CACHE=0'], suite : 'wi
 test('d3d9_present_metal_view', d3d9_present, args : ['--metal-view'], env : ['MULLION_SHADER_CACHE=0'],
      suite : 'window', timeout : 300)
 
+test('d3d9_borderless', executable('d3d9_borderless', ['d3d9_borderless.cpp'], dependencies : d3d9_test_deps),
+     env : ['MULLION_CONFIG=d3d9.borderless=True;d3d9.confineCursor=True;d3d9.hideCursor=True'],
+     suite : 'window', is_parallel : false, timeout : 300)
+
 # the fixed-function draw path: a triangle's pixels, and what the draw path refuses (both present to a window, so both
 # are window tests, as d3d9_present is)
 test('d3d9_triangle', executable('d3d9_triangle', ['d3d9_triangle.cpp'], dependencies : d3d9_test_deps),
