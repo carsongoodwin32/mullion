@@ -55,6 +55,7 @@ subdir('d3d10')
 
 if is_variable('d3d9_dep')
 subdir('d3d9')
+subdir('d3d8')
 endif
 subdir('perf')
 # as the library builds NVAPI (src/meson.build)

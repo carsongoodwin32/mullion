@@ -96,7 +96,11 @@ if [ "$1" = --crossover ]; then
   new="$work/root"
   pending=
   swapping=
+  linked=
   rollback() {
+    if [ -n "$linked" ] && [ "$(readlink "$linked")" = "$target" ]; then
+      rm "$linked" || return 1
+    fi
     # Once published, move this run's root back before restoring the previous one.
     if [ ! -e "$new" ]; then mv "$root" "$new" || return 1; fi
     if [ -e "$work/old" ] || [ -L "$work/old" ]; then
@@ -148,6 +152,21 @@ if [ "$1" = --crossover ]; then
     check_owner "$work/old"
   fi
   mv "$new" "$root"
+  # CrossOver looks up the DLL in the bottle before it searches the overlay. ARM bottles ship a 32-bit
+  # d3d8.dll but can lack the 64-bit entry. A link follows the overlay across updates.
+  system="$bottles/$2/drive_c/windows/system32"
+  entry="$system/d3d8.dll"
+  target="$root/lib/dxmt/aarch64-windows/d3d8.dll"
+  if [ -f "$target" ] && [ -d "$system" ] && [ ! -e "$entry" ] && [ ! -L "$entry" ] &&
+     grep -Eq '^"WineArch"[[:space:]]*=[[:space:]]*"arm64"' "$conf"; then
+    for dir in "$bottles/$2/drive_c" "$bottles/$2/drive_c/windows" "$system"; do
+      if [ -L "$dir" ] || ! owned "$dir"; then
+        echo "cannot safely add d3d8.dll under $dir" >&2; exit 1
+      fi
+    done
+    ln -s "$target" "$entry"
+    linked=$entry
+  fi
   mv "$pending" "$conf"
   swapping=
   pending=
