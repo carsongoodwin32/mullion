@@ -63,6 +63,14 @@ static bool check_declaration(IDirect3DDevice8 *device) {
   const DWORD decl[] = {D3DVSD_STREAM(0),
                         D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT3),
                         D3DVSD_END()};
+  // mov oPos, v1 reads an input absent from this declaration.
+  const DWORD missing[] = {D3DVS_VERSION(1, 1), D3DSIO_MOV, 0xc00f0000,
+                           0x90e40001, D3DSIO_END};
+  if (device->CreateVertexShader(decl, missing, &handle, 0) !=
+      D3DERR_INVALIDCALL) {
+    printf("failed: accepted undeclared shader input\n");
+    return false;
+  }
   CHECK(device->CreateVertexShader(decl, nullptr, &handle, 0));
   DWORD copy[3]{}, size = sizeof(copy);
   CHECK(device->GetVertexShaderDeclaration(handle, copy, &size));
@@ -180,6 +188,43 @@ static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image) {
   return true;
 }
 
+static bool check_locks(IDirect3DDevice8 *device) {
+  ComPtr<IDirect3DVertexBuffer8> buffer;
+  CHECK(device->CreateVertexBuffer(64, 0, 0, D3DPOOL_MANAGED, &buffer));
+  BYTE *outer = nullptr, *inner = nullptr;
+  CHECK(buffer->Lock(8, 32, &outer, 0));
+  CHECK(buffer->Lock(16, 4, &inner, 0));
+  if (inner != outer + 8) {
+    printf("failed: nested buffer lock returned a different mapping\n");
+    return false;
+  }
+  inner[0] = 42;
+  CHECK(buffer->Unlock());
+  CHECK(buffer->Unlock());
+  CHECK(buffer->Lock(16, 4, &inner, D3DLOCK_READONLY));
+  bool preserved = inner[0] == 42;
+  CHECK(buffer->Unlock());
+  if (!preserved)
+    printf("failed: nested buffer write was lost\n");
+  return preserved;
+}
+
+static bool check_reset(IDirect3DDevice8 *device, D3DPRESENT_PARAMETERS params,
+                        IDirect3DTexture8 *texture, IDirect3DSurface8 *image) {
+  CHECK(device->SetRenderState(D3DRS_POINTSIZE_MIN, 0x3f800000));
+  CHECK(device->Reset(&params));
+  DWORD minimum, shader;
+  CHECK(device->GetRenderState(D3DRS_POINTSIZE_MIN, &minimum));
+  CHECK(device->GetVertexShader(&shader));
+  if (minimum || shader) {
+    printf("failed: reset kept minimum point size %#lx or shader %#lx\n",
+           minimum, shader);
+    return false;
+  }
+  // The same FVF must be rebound, even though it was current before Reset.
+  return set_stages(device) && check_frame(device, texture, image, 0xff00ff00);
+}
+
 static bool draw(HWND window, HMODULE runtime) {
   const char *names[] = {"ValidatePixelShader", "ValidateVertexShader",
                          "DebugSetMute", "Direct3DCreate8"};
@@ -224,7 +269,8 @@ static bool draw(HWND window, HMODULE runtime) {
     if (!check_frame(device.Get(), texture.Get(), image.Get(), color))
       return false;
   }
-  if (!check_shader(device.Get(), image.Get()))
+  if (!check_shader(device.Get(), image.Get()) || !check_locks(device.Get()) ||
+      !check_reset(device.Get(), params, texture.Get(), image.Get()))
     return false;
   texture.Reset();
   image.Reset();

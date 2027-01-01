@@ -1,5 +1,6 @@
 // Adapted for Mullion from DXVK e4fd172b, src/d3d8. See docs/licenses/dxvk.txt.
 #include "d3d8_interface.hpp"
+#include "d3d8_shader.hpp"
 
 namespace mullion {
 
@@ -76,7 +77,7 @@ extern "C" {
 
   HRESULT __stdcall ValidateVertexShader(
       const DWORD*     pVertexShader,
-      const DWORD*     /* pVertexDecl */,
+      const DWORD*     pVertexDecl,
       const D3DCAPS8*  pCaps,
       BOOL             ErrorReturn,
       char**           pErrorString) {
@@ -97,6 +98,9 @@ extern "C" {
       } else if (unlikely(pCaps && pVertexShader[0] > pCaps->VertexShaderVersion)) {
         errorMessage = mullion::str::format("D3D8: ValidateVertexShader: Caps: Unsupported VS version ",
                                           majorVersion, ".", minorVersion);
+        res = E_FAIL;
+      } else if (!mullion::ValidateVertexFunction(pVertexShader, pVertexDecl, pCaps)) {
+        errorMessage = "D3D8: ValidateVertexShader: Invalid declaration or register";
         res = E_FAIL;
       }
     }
