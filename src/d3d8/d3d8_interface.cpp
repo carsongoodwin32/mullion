@@ -118,10 +118,20 @@ namespace mullion {
 
     Com<d3d9::IDirect3DDevice9> pDevice9;
     d3d9::D3DPRESENT_PARAMETERS params = ConvertPresentParameters9(pPresentationParameters);
+    // CrossOver cannot attach a Metal view to Wine's desktop window. Use
+    // Mullion's private presentation window for desktop rendering instead.
+    HWND focus = hFocusWindow;
+    if (params.Windowed) {
+      HWND desktop = GetDesktopWindow();
+      if (params.hDeviceWindow == desktop)
+        params.hDeviceWindow = nullptr;
+      if (focus == desktop)
+        focus = nullptr;
+    }
     res = m_d3d9->CreateDevice(
       Adapter,
       static_cast<d3d9::D3DDEVTYPE>(DeviceType),
-      hFocusWindow,
+      focus,
       BehaviorFlags,
       &params,
       &pDevice9
