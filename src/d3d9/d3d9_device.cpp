@@ -688,24 +688,35 @@ MTLD3D9Device::restore_fullscreen_window_if_needed() {
                monitor.bottom - monitor.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
-// ClipCursor affects the whole desktop. Only release a clip that still matches the one we set.
+// Wine's Mac driver intersects the clip with the native window when clipping starts. During a mode
+// change the native frame can still be the game's temporary window. Wine also merges queued clip
+// requests, so release our old clip and let the window process messages before installing the new one.
 void
-MTLD3D9Device::update_borderless_cursor(HWND window, bool active) {
+MTLD3D9Device::update_borderless_cursor(HWND window, bool active, bool defer_clip) {
+  if (cursor_timer_) {
+    KillTimer(window, cursor_timer_);
+    cursor_timer_ = 0;
+  }
   RECT clip{};
+  if (!IsRectEmpty(&cursor_clip_) && GetClipCursor(&clip) && EqualRect(&clip, &cursor_clip_))
+    ClipCursor(nullptr);
+  cursor_clip_ = {};
+
   if (!active || cursor_suspended_ || GetForegroundWindow() != window || IsIconic(window)) {
-    if (!IsRectEmpty(&cursor_clip_) && GetClipCursor(&clip) && EqualRect(&clip, &cursor_clip_))
-      ClipCursor(nullptr);
-    cursor_clip_ = {};
     if (saved_cursor_ && !GetCursor())
       SetCursor(saved_cursor_);
     saved_cursor_ = nullptr;
     return;
   }
 
-  if (confine_cursor_ && GetClientRect(window, &clip) && !IsRectEmpty(&clip)) {
-    MapWindowPoints(window, nullptr, reinterpret_cast<POINT *>(&clip), 2);
-    if (ClipCursor(&clip))
-      cursor_clip_ = clip;
+  if (confine_cursor_) {
+    if (defer_clip)
+      cursor_timer_ = SetTimer(window, reinterpret_cast<UINT_PTR>(this), USER_TIMER_MINIMUM, nullptr);
+    if (!cursor_timer_ && GetClientRect(window, &clip) && !IsRectEmpty(&clip)) {
+      MapWindowPoints(window, nullptr, reinterpret_cast<POINT *>(&clip), 2);
+      if (ClipCursor(&clip))
+        cursor_clip_ = clip;
+    }
   }
   if (hide_cursor_) {
     if (HCURSOR previous = SetCursor(nullptr))
@@ -719,6 +730,18 @@ MTLD3D9Device::handle_borderless_message(HWND window, UINT message, WPARAM wp, L
   case WM_ACTIVATEAPP:
   case WM_ACTIVATE:
     update_borderless_cursor(window, LOWORD(wp) != 0);
+    break;
+  case WM_TIMER:
+    if (cursor_timer_ && wp == cursor_timer_) {
+      update_borderless_cursor(window, true, false);
+      return true;
+    }
+    break;
+  case WM_WINDOWPOSCHANGED:
+    // Recompute the client rectangle in screen coordinates after moves as well as resizes.
+    if (lp && (cursor_timer_ || !IsRectEmpty(&cursor_clip_)) &&
+        (reinterpret_cast<const WINDOWPOS *>(lp)->flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE))
+      update_borderless_cursor(window, true);
     break;
   case WM_SETFOCUS:
     update_borderless_cursor(window, true);
