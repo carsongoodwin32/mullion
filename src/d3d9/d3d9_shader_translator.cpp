@@ -2003,6 +2003,19 @@ private:
       );
       return true;
     }
+    case D3DSIO_DST: {
+      // Distance vector (Microsoft Learn, dst - vs). Assemble it before writing the masked destination,
+      // which may also be a swizzled source.
+      std::vector<DWORD> first, second;
+      if (!source_at(1, first) || !source_at(2, second))
+        return false;
+      writer_->mov(dxbc::dest_temp(scratch_, 0x1), dxbc::src_immediate(1, 1, 1, 1));
+      writer_->instruction(D3D10_SB_OPCODE_MUL, false, {dxbc::dest_temp(scratch_, 0x2), first, second});
+      writer_->mov(dxbc::dest_temp(scratch_, 0x4), first);
+      writer_->mov(dxbc::dest_temp(scratch_, 0x8), second);
+      writer_->instruction(D3D10_SB_OPCODE_MOV, saturate, {dest, dxbc::src_temp(scratch_)});
+      return true;
+    }
     case D3DSIO_LIT: {
       // dst = (1, max(src.x, 0), src.x > 0 ? pow(max(src.y, 0), clamp(src.w, -128, 128)) : 0, 1), and a zero exponent
       // leaves dst.z at 0 rather than pow(0, 0)'s NaN (Microsoft Learn, lit; Wine shader_glsl_lit's same guard)

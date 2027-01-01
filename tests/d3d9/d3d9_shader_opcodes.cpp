@@ -219,6 +219,31 @@ main() {
     return hr;
   };
 
+  // Microsoft Learn, dst - vs. With r0 as both source and destination, dst must read the original x for z.
+  // The first result is (1, 0.125, 0.25, 0.5). The second dst multiplies y by w and leaves x and z alone.
+  {
+    const DWORD dst_vs[] = {
+        D3DVS_VERSION(1, 1),
+        D3DSIO_DCL, 0x80000000, dreg(D3DSPR_INPUT, 0),
+        D3DSIO_DEF, dreg(D3DSPR_CONST, 0), 0x3E800000, 0x3F000000, 0, 0,
+        D3DSIO_DEF, dreg(D3DSPR_CONST, 1), 0, 0x3E800000, 0, 0x3F000000,
+        D3DSIO_MOV, dreg(D3DSPR_TEMP, 0), sreg(D3DSPR_CONST, 0),
+        D3DSIO_DST, dreg(D3DSPR_TEMP, 0), sreg(D3DSPR_TEMP, 0, 0xC4), sreg(D3DSPR_CONST, 1),
+        D3DSIO_DST, dreg(D3DSPR_TEMP, 0, 0x2), sreg(D3DSPR_TEMP, 0, 0x55), sreg(D3DSPR_TEMP, 0, 0xFF),
+        D3DSIO_MOV, dreg(D3DSPR_ATTROUT, 0), sreg(D3DSPR_TEMP, 0),
+        D3DSIO_MOV, dreg(D3DSPR_RASTOUT, 0), sreg(D3DSPR_INPUT, 0),
+        D3DSIO_END,
+    };
+    ComPtr<IDirect3DVertexShader9> vertex;
+    ComPtr<IDirect3DPixelShader9> pixel_shader;
+    CHECK(device->CreateVertexShader(dst_vs, &vertex));
+    if (vertex && pass_ps) {
+      CHECK(device->CreatePixelShader((const DWORD *)pass_ps->GetBufferPointer(), &pixel_shader));
+      expect(SUCCEEDED(draw(vertex.Get(), pixel_shader.Get())), "vs_1_1 dst draw was refused");
+      expect(close_to(pixel(32, 32), 255, 16, 64, 1), "dst produced the wrong distance vector");
+    }
+  }
+
   // vs_2_0: lit c0 = (1, max(0.5, 0), pow(0.25, 2), 1) = (1, 0.5, 0.0625, 1) and sgn c1 = (-1, 0, 1, 0), summed to
   // (0, 0.5, 1.0625, 1): green 128 and blue 255 distinguish lit's 1 in x from a copy of src.x, its power from src.y and
   // sgn's negative from its zero
