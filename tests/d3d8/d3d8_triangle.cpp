@@ -205,6 +205,26 @@ static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image,
   return true;
 }
 
+// INTZ is a depth texture. Bind its surface for depth writes, then
+// switch back to sampling the texture.
+static bool check_depth(IDirect3D8 *api, IDirect3DDevice8 *device) {
+  constexpr auto intz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+  CHECK(api->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8,
+                               D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, intz));
+  ComPtr<IDirect3DTexture8> texture;
+  CHECK(device->CreateTexture(64, 64, 1, D3DUSAGE_DEPTHSTENCIL, intz,
+                              D3DPOOL_DEFAULT, &texture));
+  ComPtr<IDirect3DSurface8> depth, back;
+  CHECK(texture->GetSurfaceLevel(0, &depth));
+  CHECK(device->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &back));
+  CHECK(device->SetRenderTarget(back.Get(), depth.Get()));
+  CHECK(device->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 0.5f, 0));
+  CHECK(device->SetRenderTarget(back.Get(), nullptr));
+  CHECK(device->SetTexture(0, texture.Get()));
+  CHECK(device->SetTexture(0, nullptr));
+  return true;
+}
+
 static bool check_locks(IDirect3DDevice8 *device) {
   ComPtr<IDirect3DVertexBuffer8> buffer;
   CHECK(device->CreateVertexBuffer(64, 0, 0, D3DPOOL_MANAGED, &buffer));
@@ -287,7 +307,7 @@ static bool draw(HWND window, HMODULE runtime) {
       !check_frame(device.Get(), texture.Get(), image.Get(), 0xffff0000) ||
       !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 1)) ||
       !check_frame(device.Get(), texture.Get(), image.Get(), 0xffffff00, true) ||
-      !check_locks(device.Get()) ||
+      !check_depth(api.Get(), device.Get()) || !check_locks(device.Get()) ||
       !check_reset(device.Get(), params, texture.Get(), image.Get()))
     return false;
   texture.Reset();
@@ -318,7 +338,7 @@ int main() {
   FreeLibrary(runtime);
   if (passed)
     printf(
-        "passed: D3D8 exports, declarations, texture stages, vs_1_1, ps_1_4, "
+        "passed: D3D8 exports, declarations, texture stages, vs_1_0, vs_1_1, ps_1_4, INTZ, "
         "readback and presentation\n");
   return !passed;
 }
