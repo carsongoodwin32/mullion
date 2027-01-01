@@ -43,21 +43,19 @@ namespace mullion {
             REFGUID     refguid,
             void*       pData,
             DWORD*      pSizeOfData) final {
-      if (unlikely(pData == nullptr && pSizeOfData == nullptr))
+      if (!pSizeOfData)
+        return pData ? D3DERR_INVALIDCALL : D3DERR_NOTFOUND;
+
+      // D3D8 preserves the caller's buffer size when the key is missing.
+      UINT size = pData ? *pSizeOfData : 0;
+      HRESULT hr = m_privateData.getData(refguid, &size, pData);
+      if (hr == DXGI_ERROR_NOT_FOUND)
         return D3DERR_NOTFOUND;
-
-      HRESULT hr = m_privateData.getData(
-        refguid, reinterpret_cast<UINT*>(pSizeOfData), pData);
-
-      if (unlikely(FAILED(hr))) {
-        if (hr == DXGI_ERROR_MORE_DATA)
-          return D3DERR_MOREDATA;
-        if (hr == DXGI_ERROR_NOT_FOUND)
-          return D3DERR_NOTFOUND;
+      if (FAILED(hr) && hr != DXGI_ERROR_MORE_DATA)
         return D3DERR_INVALIDCALL;
-      }
 
-      return D3D_OK;
+      *pSizeOfData = size;
+      return hr == DXGI_ERROR_MORE_DATA ? D3DERR_MOREDATA : D3D_OK;
     }
 
     HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID refguid) final {
