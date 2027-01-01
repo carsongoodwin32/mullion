@@ -246,6 +246,31 @@ static bool check_locks(IDirect3DDevice8 *device) {
   return preserved;
 }
 
+static bool check_present_rects(IDirect3DDevice8 *device, D3DPRESENT_PARAMETERS params) {
+  RECT source{0, 0, LONG(params.BackBufferWidth), LONG(params.BackBufferHeight)};
+  RECT client;
+  if (!GetClientRect(params.hDeviceWindow, &client))
+    return false;
+
+  CHECK(device->Present(&source, &client, params.hDeviceWindow, nullptr));
+  CHECK(device->Present(&source, nullptr, nullptr, nullptr));
+  CHECK(device->Present(nullptr, &client, nullptr, nullptr));
+
+  ComPtr<IDirect3DSwapChain8> chain;
+  CHECK(device->CreateAdditionalSwapChain(&params, &chain));
+  CHECK(chain->Present(&source, &client, nullptr, nullptr));
+
+  // A partial rectangle must not silently become a full DISCARD present.
+  --source.right;
+  ++client.left;
+  if (device->Present(&source, nullptr, nullptr, nullptr) != D3DERR_INVALIDCALL ||
+      chain->Present(nullptr, &client, nullptr, nullptr) != D3DERR_INVALIDCALL) {
+    printf("failed: partial DISCARD present succeeded\n");
+    return false;
+  }
+  return true;
+}
+
 static bool check_reset(IDirect3DDevice8 *device, D3DPRESENT_PARAMETERS params,
                         IDirect3DTexture8 *texture, IDirect3DSurface8 *image) {
   CHECK(device->SetRenderState(D3DRS_POINTSIZE_MIN, 0x3f800000));
@@ -313,6 +338,8 @@ static bool draw(HWND window, HMODULE runtime) {
   texture.Reset();
   image.Reset();
   CHECK(device->Reset(&params));
+  if (!check_present_rects(device.Get(), params))
+    return false;
   if (device.Reset() || api.Reset()) {
     printf("failed: D3D8 device or interface still referenced\n");
     return false;
