@@ -81,9 +81,8 @@ HRESULT MTLD3D9SwapChain::ensure_buffer(UINT index) {
     return S_OK;
 
   const bool msaa = parameters_.MultiSampleType != D3DMULTISAMPLE_NONE;
-  const bool copy = parameters_.SwapEffect == D3DSWAPEFFECT_COPY;
   ComPtr<ID3D11Texture2D> texture;
-  if (msaa || copy) {
+  if (separate_back_buffers(parameters_)) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = parameters_.BackBufferWidth;
     desc.Height = parameters_.BackBufferHeight;
@@ -91,7 +90,7 @@ HRESULT MTLD3D9SwapChain::ensure_buffer(UINT index) {
     desc.Format = to_dxgi_format(parameters_.BackBufferFormat);
     desc.SampleDesc.Count = msaa ? UINT(parameters_.MultiSampleType) : 1;
     desc.SampleDesc.Quality = parameters_.MultiSampleQuality;
-    desc.BindFlags = D3D11_BIND_RENDER_TARGET | (copy ? D3D11_BIND_SHADER_RESOURCE : 0);
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | (msaa ? 0 : D3D11_BIND_SHADER_RESOURCE);
     if (HRESULT hr = device_.d3d11_device_->CreateTexture2D(&desc, nullptr, &texture); FAILED(hr))
       return hr;
     if (!index) {
@@ -114,14 +113,16 @@ HRESULT MTLD3D9SwapChain::ensure_buffer(UINT index) {
 HRESULT MTLD3D9SwapChain::copy_to_front(const RECT *source, const RECT *destination, HWND window) {
   auto *back = buffers_[0].get();
   auto *context = device_.context_.Get();
-  if (parameters_.MultiSampleType != D3DMULTISAMPLE_NONE) {
+  const D3DFORMAT format = presentation_format(parameters_.BackBufferFormat);
+  const bool convert = format != parameters_.BackBufferFormat;
+  if (!convert && parameters_.MultiSampleType != D3DMULTISAMPLE_NONE) {
     context->ResolveSubresource(presentation_target_.Get(), 0, back->texture(), 0,
                                 to_dxgi_format(parameters_.BackBufferFormat));
     // a multisampled chain is D3DSWAPEFFECT_DISCARD's, so its samples need no store
     device_.context1_->DiscardResource(back->texture());
     return S_OK;
   }
-  if (!source && !destination) {
+  if (!convert && !source && !destination) {
     context->CopyResource(presentation_target_.Get(), back->texture());
     return S_OK;
   }
@@ -140,14 +141,15 @@ HRESULT MTLD3D9SwapChain::copy_to_front(const RECT *source, const RECT *destinat
       return S_OK;
   }
 
-  MTLD3D9Surface front(&device_, presentation_target_, parameters_.BackBufferFormat, D3DPOOL_DEFAULT, false,
-                       device_.context_, D3DUSAGE_RENDERTARGET);
-  return device_.StretchRect(back, source, &front, &dst, D3DTEXF_LINEAR);
+  MTLD3D9Surface front(&device_, presentation_target_, format, D3DPOOL_DEFAULT, false, device_.context_,
+                       D3DUSAGE_RENDERTARGET);
+  // StretchRect also resolves a multisampled source before format conversion.
+  return device_.StretchRect(back, source, &front, &dst, source || destination ? D3DTEXF_LINEAR : D3DTEXF_POINT);
 }
 
 // a present shows buffer zero and moves the buffers after it up, which the DXGI chain does for the buffers it has. a
 // buffer past the last one the application asked for holds nothing to move
-HRESULT MTLD3D9SwapChain::rotate_multisampled() {
+HRESULT MTLD3D9SwapChain::rotate_back_buffers() {
   UINT last = UINT(buffers_.size()) - 1;
   while (last && !buffers_[last])
     last--;
@@ -234,13 +236,13 @@ HRESULT STDMETHODCALLTYPE MTLD3D9SwapChain::Present(const RECT *source, const RE
     return D3DERR_WASSTILLDRAWING;
   if (FAILED(hr))
     return (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) ? D3DERR_DEVICELOST : D3DERR_INVALIDCALL;
-  if (!presentation_target_ && (parameters_.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER))
+  if (parameters_.SwapEffect != D3DSWAPEFFECT_COPY && (parameters_.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER))
     for (const auto &surface : buffers_)
       if (surface)
         surface->invalidate_readback();
   ++present_count_;
-  if (parameters_.MultiSampleType != D3DMULTISAMPLE_NONE)
-    if (HRESULT rotated = rotate_multisampled(); FAILED(rotated))
+  if (presentation_target_ && parameters_.SwapEffect != D3DSWAPEFFECT_COPY)
+    if (HRESULT rotated = rotate_back_buffers(); FAILED(rotated))
       return rotated;
   return device_.extended_ && device_.exclusive_occluded() ? S_PRESENT_OCCLUDED : S_OK;
 }
@@ -250,7 +252,7 @@ HRESULT STDMETHODCALLTYPE MTLD3D9SwapChain::GetFrontBufferData(IDirect3DSurface9
     return hr;
   if (!destination || !present_count_)
     return D3DERR_INVALIDCALL;
-  return device_.read_front_buffer(dxgi_.Get(), parameters_.BackBufferFormat, destination);
+  return device_.read_front_buffer(dxgi_.Get(), presentation_format(parameters_.BackBufferFormat), destination);
 }
 
 HRESULT STDMETHODCALLTYPE MTLD3D9SwapChain::GetBackBuffer(UINT index, D3DBACKBUFFER_TYPE, IDirect3DSurface9 **back_buffer) {

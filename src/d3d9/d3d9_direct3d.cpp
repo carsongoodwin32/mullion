@@ -180,7 +180,7 @@ class MTLD3D9Direct3D9 final : private Object9, public IDirect3D9Ex {
     D3D_FEATURE_LEVEL level{};
     WMT::Device metal;
     FormatCapabilities formats;
-    std::vector<D3DDISPLAYMODEEX> modes;
+    std::vector<D3DDISPLAYMODEEX> modes32, modes16;
 
     bool query_level() { return level || SUCCEEDED(source.native(nullptr, &level)); }
   };
@@ -326,9 +326,10 @@ public:
               adapter, type, display_format, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, back_buffer
           )))
         return D3DERR_NOTAVAILABLE;
-      return to_dxgi_format(back_buffer) == to_dxgi_format(display_format) ? S_OK : D3DERR_NOTAVAILABLE;
+      const auto front = to_dxgi_format(presentation_format(back_buffer));
+      return front == to_dxgi_format(presentation_format(display_format)) ? S_OK : D3DERR_NOTAVAILABLE;
     }
-    // a full-screen device needs a mode of its display format, which are X8R8G8B8 alone
+    // a full-screen device needs a mode of its display format
     if (!GetAdapterModeCount(adapter, display_format))
       return D3DERR_NOTAVAILABLE;
     if (FAILED(CheckDeviceFormat(adapter, type, display_format, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, back_buffer)))
@@ -630,7 +631,7 @@ private:
 
   static D3DDISPLAYMODEEX display_mode(const wsi::WsiMode &mode) {
     return {sizeof(D3DDISPLAYMODEEX), mode.width, mode.height, mode.refreshRate.numerator / mode.refreshRate.denominator,
-            D3DFMT_X8R8G8B8, D3DSCANLINEORDERING_PROGRESSIVE};
+            mode.bitsPerPixel == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8, D3DSCANLINEORDERING_PROGRESSIVE};
   }
 
   std::span<const D3DDISPLAYMODEEX> modes_of(UINT adapter, const D3DDISPLAYMODEFILTER *filter) {
@@ -640,17 +641,24 @@ private:
   }
 
   std::span<const D3DDISPLAYMODEEX> modes_of(UINT adapter, D3DFORMAT format) {
-    if (adapter >= adapters_.size() || format != D3DFMT_X8R8G8B8)
+    if (adapter >= adapters_.size() || (format != D3DFMT_X8R8G8B8 && format != D3DFMT_R5G6B5))
       return {};
-    auto &modes = adapters_[adapter].modes;
+    // As in DXVK's D3D9Adapter::FilterModesByFormat, select progressive modes by bit depth.
+    const uint32_t bits = format == D3DFMT_R5G6B5 ? 16 : 32;
+    auto &modes = bits == 16 ? adapters_[adapter].modes16 : adapters_[adapter].modes32;
     std::lock_guard lock(probe_mutex_);
     if (modes.empty()) {
       const HMONITOR monitor = GetAdapterMonitor(adapter);
       wsi::WsiMode mode{};
       for (uint32_t i = 0; wsi::getDisplayMode(monitor, i, &mode); i++)
-        if (mode.bitsPerPixel == 32 && !mode.interlaced)
+        if (mode.bitsPerPixel == bits && !mode.interlaced)
           modes.push_back(display_mode(mode));
-      const auto key = [](const D3DDISPLAYMODEEX &m) { return std::tuple(m.Width, m.Height, m.RefreshRate); };
+      // Some Mac displays start at 800x600. A fullscreen chain can already
+      // scale a missing resolution to the desktop. Keep real VGA rates intact.
+      if (!modes.empty() && std::ranges::none_of(modes, [](const auto &m) { return m.Width == 640 && m.Height == 480; }))
+        modes.push_back({sizeof(D3DDISPLAYMODEEX), 640, 480, 60, format, D3DSCANLINEORDERING_PROGRESSIVE});
+      // DXVK lists the highest refresh rate first at each resolution.
+      const auto key = [](const D3DDISPLAYMODEEX &m) { return std::tuple(m.Width, m.Height, -int(m.RefreshRate)); };
       std::ranges::sort(modes, {}, key);
       modes.erase(std::ranges::unique(modes, {}, key).begin(), modes.end());
     }
