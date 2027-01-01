@@ -378,6 +378,9 @@ namespace mullion {
       m_textures.fill(nullptr);
       m_streams.fill(D3D8VBO());
       m_indices = nullptr;
+      m_baseVertexIndex = 0;
+      m_currentVertexShader = 0;
+      m_currentPixelShader = 0;
       m_renderTarget = nullptr;
       m_depthStencil = nullptr;
 
@@ -408,7 +411,9 @@ namespace mullion {
 
       m_renderTarget = m_backBuffers[0];
       m_depthStencil = m_autoDepthStencil;
-      return D3D_OK;
+
+      // D3D8 starts at zero on creation and reset. D3D9 starts at one.
+      return GetD3D9()->SetRenderState(d3d9::D3DRS_POINTSIZE_MIN, 0);
     }
 
     void RemoveValidTexture(IDirect3DBaseTexture8* tex) {

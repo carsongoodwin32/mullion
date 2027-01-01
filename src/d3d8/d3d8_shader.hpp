@@ -18,6 +18,8 @@ namespace mullion {
     std::vector<DWORD>                      function;
   };
 
+  bool ValidateVertexFunction(const DWORD* function, const DWORD* declaration, const D3DCAPS8* caps);
+
   HRESULT TranslateVertexShader8(
     const DWORD*          pDeclaration,
     const DWORD*          pFunction,

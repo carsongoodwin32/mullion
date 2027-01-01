@@ -10,8 +10,9 @@ namespace mullion {
           D3D8Device*                         pDevice,
           Com<d3d9::IDirect3DVertexBuffer9>&& pBuffer,
           D3DPOOL                             Pool,
-          DWORD                               Usage)
-    : D3D8VertexBufferBase(pDevice, std::move(pBuffer), Pool, Usage) {
+          DWORD                               Usage,
+          UINT                                Length)
+    : D3D8VertexBufferBase(pDevice, std::move(pBuffer), Pool, Usage, Length) {
   }
 
   D3DRESOURCETYPE STDMETHODCALLTYPE D3D8VertexBuffer::GetType() { return D3DRTYPE_VERTEXBUFFER; }
@@ -26,8 +27,9 @@ namespace mullion {
           D3D8Device*                        pDevice,
           Com<d3d9::IDirect3DIndexBuffer9>&& pBuffer,
           D3DPOOL                            Pool,
-          DWORD                              Usage)
-    : D3D8IndexBufferBase(pDevice, std::move(pBuffer), Pool, Usage) {
+          DWORD                              Usage,
+          UINT                               Length)
+    : D3D8IndexBufferBase(pDevice, std::move(pBuffer), Pool, Usage, Length) {
   }
 
   D3DRESOURCETYPE STDMETHODCALLTYPE D3D8IndexBuffer::GetType() { return D3DRTYPE_INDEXBUFFER; }
