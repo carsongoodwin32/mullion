@@ -32,6 +32,7 @@ namespace mullion {
       return res;
 
     ConvertSurfaceDesc8(&desc, pDesc);
+    pDesc->Pool = m_pool;
 
     return D3D_OK;
   }
@@ -40,6 +41,24 @@ namespace mullion {
       D3DLOCKED_RECT* pLockedRect,
       CONST RECT*     pRect,
       DWORD           Flags) {
+    if (!pLockedRect)
+      return D3DERR_INVALIDCALL;
+
+    // Standalone surfaces and cube faces validate the rectangle and clear
+    // the result on failure. 2D texture levels retain the texture lock rules.
+    if (!m_container || m_container->GetType() == D3DRTYPE_CUBETEXTURE) {
+      *pLockedRect = {};
+      if (pRect) {
+        d3d9::D3DSURFACE_DESC desc;
+        HRESULT hr = GetD3D9()->GetDesc(&desc);
+        if (FAILED(hr))
+          return hr;
+        if (pRect->left < 0 || pRect->top < 0 || pRect->left >= pRect->right ||
+            pRect->top >= pRect->bottom || UINT(pRect->right) > desc.Width ||
+            UINT(pRect->bottom) > desc.Height)
+          return D3DERR_INVALIDCALL;
+      }
+    }
     return GetD3D9()->LockRect(reinterpret_cast<d3d9::D3DLOCKED_RECT*>(pLockedRect), pRect, Flags);
   }
 
@@ -119,6 +138,20 @@ namespace mullion {
           UINT(p.x) + UINT(r.right - r.left) > b.Width || UINT(p.y) + UINT(r.bottom - r.top) > b.Height ||
           r.left % block || r.top % block || r.right % block || r.bottom % block || p.x % block || p.y % block)
         return D3DERR_INVALIDCALL;
+    }
+
+    // GetRenderTargetData requires a single-sample source. Resolve once for
+    // the whole batch, then use the same readback path for every rectangle.
+    Com<d3d9::IDirect3DSurface9> resolved;
+    if (count && a.MultiSampleType != d3d9::D3DMULTISAMPLE_NONE && b.Pool != d3d9::D3DPOOL_DEFAULT) {
+      HRESULT hr = GetD3D9()->CreateRenderTarget(a.Width, a.Height, a.Format, d3d9::D3DMULTISAMPLE_NONE,
+                                                0, FALSE, &resolved, nullptr);
+      if (FAILED(hr))
+        return hr;
+      hr = GetD3D9()->StretchRect(from, nullptr, resolved.ptr(), nullptr, d3d9::D3DTEXF_NONE);
+      if (FAILED(hr))
+        return hr;
+      from = resolved.ptr();
     }
 
     Com<d3d9::IDirect3DSurface9> staging;
