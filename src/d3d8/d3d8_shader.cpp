@@ -89,7 +89,7 @@ namespace mullion {
   static HRESULT TranslateDeclaration(
       const DWORD* declaration,
       bool fixedFunction,
-      const D3D8Options& options,
+      const D3D8Options* options,
       d3d9::D3DVERTEXELEMENT9* elements,
       DWORD& shaderInputRegisters,
       std::vector<DWORD>& defs) {
@@ -116,8 +116,8 @@ namespace mullion {
       return true;
     };
 
-    if (!options.forceVsDecl.empty()) {
-      for (auto [reg, type] : options.forceVsDecl) {
+    if (options && !options->forceVsDecl.empty()) {
+      for (auto [reg, type] : options->forceVsDecl) {
         if (!addVertexElement(reg, type))
           return D3DERR_INVALIDCALL;
       }
@@ -175,6 +175,61 @@ namespace mullion {
     return D3D_OK;
   }
 
+  static HRESULT CopyVertexFunction(const DWORD* pFunction, DWORD shaderInputRegisters,
+                                    UINT maxConstants, std::vector<DWORD>& tokens) {
+    // Copy shader tokens from input,
+    // skip first token (we already copied it)
+    UINT i = 1;
+    DWORD token;
+    do {
+      token = pFunction[i++];
+
+      // Instructions
+      if ((token & VS_BIT_PARAM) == 0) {
+        const DWORD opcode = token & D3DSI_OPCODE_MASK;
+
+        // Literal constants and comment payloads are not register operands.
+        if (opcode == D3DSIO_DEF || opcode == D3DSIO_COMMENT) {
+          UINT count = opcode == D3DSIO_DEF ? 5 : (token & D3DSI_COMMENTSIZE_MASK) >> D3DSI_COMMENTSIZE_SHIFT;
+          tokens.insert(tokens.end(), pFunction + i - 1, pFunction + i + count);
+          i += count;
+          continue;
+        }
+
+        // Swizzle fixup for opcodes that require explicit use of a replicate swizzle.
+        if (opcode == D3DSIO_RSQ  || opcode == D3DSIO_RCP
+         || opcode == D3DSIO_EXP  || opcode == D3DSIO_LOG
+         || opcode == D3DSIO_EXPP || opcode == D3DSIO_LOGP) {
+          tokens.push_back(token);          // instr
+          tokens.push_back(pFunction[i++]); // dest
+          token = pFunction[i++];           // src0
+
+          // If no swizzling is done, then use the w-component.
+          // See d8vk#43 for more information as this may need to change in some cases.
+          if (((token & D3DVS_NOSWIZZLE) == D3DVS_NOSWIZZLE)) {
+            token &= ~D3DVS_SWIZZLE_MASK;
+            token |= (D3DVS_X_W | D3DVS_Y_W | D3DVS_Z_W | D3DVS_W_W);
+          }
+        }
+      }
+
+      // D3D9 permits missing vertex inputs. D3D8 requires a declaration for
+      // every input the program reads, even if the draw never consumes it.
+      if (token & VS_BIT_PARAM) {
+        DWORD reg = token & D3DSP_REGNUM_MASK;
+        DWORD type = token & D3DSP_REGTYPE_MASK;
+        if (type == D3DSPR_INPUT &&
+            (reg >= D3D8_NUM_VERTEX_INPUT_REGISTERS || !(shaderInputRegisters & (1u << reg))))
+          return D3DERR_INVALIDCALL;
+        if (type == D3DSPR_CONST && reg >= maxConstants)
+          return D3DERR_INVALIDCALL;
+      }
+      tokens.push_back(token);
+    } while (token != D3DVS_END());
+
+    return D3D_OK;
+  }
+
   HRESULT TranslateVertexShader8(
       const DWORD*          pDeclaration,
       const DWORD*          pFunction,
@@ -182,7 +237,7 @@ namespace mullion {
       D3D9VertexShaderCode& pTranslatedVS) {
     std::vector<DWORD> defs;
     DWORD shaderInputRegisters = 0;
-    HRESULT res = TranslateDeclaration(pDeclaration, !pFunction, options,
+    HRESULT res = TranslateDeclaration(pDeclaration, !pFunction, &options,
                                        pTranslatedVS.declaration, shaderInputRegisters, defs);
     if (FAILED(res) || !pFunction)
       return res;
@@ -209,38 +264,19 @@ namespace mullion {
     for (DWORD& def : defs)
       tokens.push_back(def);
 
-    // Copy shader tokens from input,
-    // skip first token (we already copied it)
-    UINT i = 1;
-    DWORD token;
-    do {
-      token = pFunction[i++];
+    return CopyVertexFunction(pFunction, shaderInputRegisters, UINT_MAX, tokens);
+  }
 
-      // Instructions
-      if ((token & VS_BIT_PARAM) == 0) {
-        const DWORD opcode = token & D3DSI_OPCODE_MASK;
-
-        // Swizzle fixup for opcodes that require explicit use of a replicate swizzle.
-        if (opcode == D3DSIO_RSQ  || opcode == D3DSIO_RCP
-         || opcode == D3DSIO_EXP  || opcode == D3DSIO_LOG
-         || opcode == D3DSIO_EXPP || opcode == D3DSIO_LOGP) {
-          tokens.push_back(token);          // instr
-          tokens.push_back(pFunction[i++]); // dest
-          token = pFunction[i++];           // src0
-
-          // If no swizzling is done, then use the w-component.
-          // See d8vk#43 for more information as this may need to change in some cases.
-          if (((token & D3DVS_NOSWIZZLE) == D3DVS_NOSWIZZLE)) {
-            token &= ~D3DVS_SWIZZLE_MASK;
-            token |= (D3DVS_X_W | D3DVS_Y_W | D3DVS_Z_W | D3DVS_W_W);
-          }
-        }
-      }
-
-      tokens.push_back(token);
-    } while (token != D3DVS_END());
-
-    return D3D_OK;
+  bool ValidateVertexFunction(const DWORD* function, const DWORD* declaration, const D3DCAPS8* caps) {
+    DWORD inputs = UINT_MAX;
+    std::vector<DWORD> tokens;
+    if (declaration) {
+      inputs = 0;
+      D3D9VertexShaderCode translated;
+      if (FAILED(TranslateDeclaration(declaration, false, nullptr, translated.declaration, inputs, tokens)))
+        return false;
+    }
+    return SUCCEEDED(CopyVertexFunction(function, inputs, caps ? caps->MaxVertexShaderConst : UINT_MAX, tokens));
   }
 
 }

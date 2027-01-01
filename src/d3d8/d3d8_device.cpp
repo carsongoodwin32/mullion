@@ -138,7 +138,10 @@ namespace mullion {
   }
 
   HRESULT STDMETHODCALLTYPE D3D8Device::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParameters) {
-    return GetD3D9()->GetCreationParameters(reinterpret_cast<d3d9::D3DDEVICE_CREATION_PARAMETERS*>(pParameters));
+    HRESULT hr = GetD3D9()->GetCreationParameters(reinterpret_cast<d3d9::D3DDEVICE_CREATION_PARAMETERS*>(pParameters));
+    if (SUCCEEDED(hr))
+      pParameters->hFocusWindow = m_window;
+    return hr;
   }
 
   HRESULT STDMETHODCALLTYPE D3D8Device::SetCursorProperties(
@@ -195,6 +198,8 @@ namespace mullion {
     ResetState();
 
     d3d9::D3DPRESENT_PARAMETERS params = ConvertPresentParameters9(pPresentationParameters);
+    if (params.Windowed && params.hDeviceWindow == GetDesktopWindow())
+      params.hDeviceWindow = nullptr;
     res = GetD3D9()->Reset(&params);
     if (unlikely(FAILED(res)))
       return res;
@@ -212,6 +217,12 @@ namespace mullion {
           HWND hDestWindowOverride,
     const RGNDATA* pDirtyRegion) {
     D3D8DeviceLock lock = LockDevice();
+
+    HWND target = hDestWindowOverride ? hDestWindowOverride : m_presentParams.hDeviceWindow;
+    if (!target)
+      target = m_window;
+    if (target && !IsWindow(target))
+      return D3DERR_INVALIDCALL;
 
     return GetD3D9()->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
   }
@@ -431,7 +442,7 @@ namespace mullion {
     if (unlikely(FAILED(res)))
       return res;
 
-    *ppVertexBuffer = ref(new D3D8VertexBuffer(this, std::move(pVertexBuffer9), Pool, Usage));
+    *ppVertexBuffer = ref(new D3D8VertexBuffer(this, std::move(pVertexBuffer9), Pool, Usage, Length));
 
     return D3D_OK;
   }
@@ -465,7 +476,7 @@ namespace mullion {
     if (unlikely(FAILED(res)))
       return res;
 
-    *ppIndexBuffer = ref(new D3D8IndexBuffer(this, std::move(pIndexBuffer9), Pool, Usage));
+    *ppIndexBuffer = ref(new D3D8IndexBuffer(this, std::move(pIndexBuffer9), Pool, Usage, Length));
 
     return D3D_OK;
   }
@@ -492,6 +503,19 @@ namespace mullion {
 
     if (unlikely(!IsRenderTargetFormat(Format)))
       return D3DERR_INVALIDCALL;
+
+    // Unsupported sample counts are unavailable in D3D8, even when D3D9
+    // treats the corresponding surface creation parameters as invalid.
+    if (MultiSample != D3DMULTISAMPLE_NONE) {
+      D3DDEVICE_CREATION_PARAMETERS creation;
+      HRESULT hr = GetCreationParameters(&creation);
+      if (FAILED(hr))
+        return hr;
+      hr = m_parent->CheckDeviceMultiSampleType(creation.AdapterOrdinal, creation.DeviceType,
+                                                Format, m_presentParams.Windowed, MultiSample);
+      if (FAILED(hr))
+        return hr;
+    }
 
     Com<d3d9::IDirect3DSurface9> pSurf9;
     HRESULT res = GetD3D9()->CreateRenderTarget(
@@ -582,7 +606,8 @@ namespace mullion {
     if (FAILED(res))
       return res;
 
-    *ppSurface = ref(new D3D8Surface(this, pool, std::move(pSurf)));
+    // Scratch is only backing storage for formats D3D9 refuses in system memory.
+    *ppSurface = ref(new D3D8Surface(this, D3DPOOL_SYSTEMMEM, std::move(pSurf)));
 
     return D3D_OK;
   }
@@ -612,39 +637,28 @@ namespace mullion {
   HRESULT STDMETHODCALLTYPE D3D8Device::SetRenderTarget(IDirect3DSurface8* pRenderTarget, IDirect3DSurface8* pNewZStencil) {
     D3D8DeviceLock lock = LockDevice();
 
+    auto* target = pRenderTarget ? static_cast<D3D8Surface*>(pRenderTarget) : m_renderTarget.ptr();
+    auto* zStencil = static_cast<D3D8Surface*>(pNewZStencil);
+    if ((target && target->GetParent() != this) || (zStencil && zStencil->GetParent() != this))
+      return D3DERR_INVALIDCALL;
+
+    // D3D8 binds a pair. Validate it before either D3D9 setter changes state.
     HRESULT res;
-
-    if (pRenderTarget != nullptr) {
-      D3D8Surface* surf = static_cast<D3D8Surface*>(pRenderTarget);
-
-      // Always needs to be forwarded to D3D9, even when the same render
-      // target is set, as the viewport needs to be readjusted and reset.
-      res = GetD3D9()->SetRenderTarget(0, D3D8Surface::GetD3D9Nullable(surf));
-      if (unlikely(FAILED(res)))
+    if (target && zStencil) {
+      D3DSURFACE_DESC rtDesc, dsDesc;
+      if (FAILED(res = target->GetDesc(&rtDesc)) || FAILED(res = zStencil->GetDesc(&dsDesc)))
         return res;
-
-      m_renderTarget = surf;
+      if (dsDesc.Width < rtDesc.Width || dsDesc.Height < rtDesc.Height ||
+          dsDesc.MultiSampleType != rtDesc.MultiSampleType)
+        return D3DERR_INVALIDCALL;
     }
 
-    // SetDepthStencilSurface is a separate call
-    D3D8Surface* zStencil = static_cast<D3D8Surface*>(pNewZStencil);
-
-    // Depth stencil dimensions can not be lower than
-    // those of the currently set render target.
-    if (m_renderTarget != nullptr && zStencil != nullptr) {
-      D3DSURFACE_DESC rtDesc;
-      res = m_renderTarget->GetDesc(&rtDesc);
-      if (unlikely(FAILED(res)))
+    // Even rebinding the same target resets the viewport.
+    if (pRenderTarget) {
+      res = GetD3D9()->SetRenderTarget(0, target->GetD3D9());
+      if (FAILED(res))
         return res;
-
-      D3DSURFACE_DESC dsDesc;
-      res = zStencil->GetDesc(&dsDesc);
-      if (unlikely(FAILED(res)))
-        return res;
-
-      if (unlikely(dsDesc.Width  < rtDesc.Width
-                || dsDesc.Height < rtDesc.Height))
-        return D3DERR_INVALIDCALL;
+      m_renderTarget = target;
     }
 
     res = GetD3D9()->SetDepthStencilSurface(D3D8Surface::GetD3D9Nullable(zStencil));
@@ -1394,6 +1408,9 @@ namespace mullion {
     if (unlikely(pDeclaration == nullptr || pHandle == nullptr))
       return D3DERR_INVALIDCALL;
 
+    if (pFunction && (pFunction[0] < D3DVS_VERSION(1, 0) || pFunction[0] > D3DVS_VERSION(1, 1)))
+      return D3DERR_INVALIDCALL;
+
     D3D9VertexShaderCode translatedVS;
     HRESULT res = TranslateVertexShader8(pDeclaration, pFunction, m_d3d8Options, translatedVS);
     if (unlikely(FAILED(res)))
@@ -1612,6 +1629,9 @@ namespace mullion {
     D3D8DeviceLock lock = LockDevice();
 
     if (unlikely(pFunction == nullptr || pHandle == nullptr))
+      return D3DERR_INVALIDCALL;
+
+    if (pFunction[0] < D3DPS_VERSION(1, 0) || pFunction[0] > D3DPS_VERSION(1, 4))
       return D3DERR_INVALIDCALL;
 
     Com<d3d9::IDirect3DPixelShader9> pPixelShader;

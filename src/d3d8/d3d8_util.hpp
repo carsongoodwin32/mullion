@@ -51,7 +51,8 @@ namespace mullion {
 
     pCaps8->StencilCaps           &= ~D3DSTENCILCAPS_TWOSIDED;
 
-    pCaps8->VertexProcessingCaps  &= ~D3DVTXPCAPS_TEXGEN_SPHEREMAP;
+    pCaps8->VertexProcessingCaps  &= ~D3DVTXPCAPS_TEXGEN_SPHEREMAP
+                                   & ~D3DVTXPCAPS_NO_TEXGEN_NONLOCALVIEWER;
 
     // Add D3D8-specific caps:
 
@@ -128,6 +129,10 @@ namespace mullion {
     params.EnableAutoDepthStencil = pParams->EnableAutoDepthStencil;
     params.AutoDepthStencilFormat = static_cast<d3d9::D3DFORMAT>(pParams->AutoDepthStencilFormat);
     params.Flags = pParams->Flags;
+    // D3D8 accepts the flag but multisampled buffers cannot be locked.
+    // D3D9 rejects the combination at creation and reset.
+    if (pParams->MultiSampleType != D3DMULTISAMPLE_NONE)
+      params.Flags &= ~D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
 
     // D3DPRESENT_RATE_UNLIMITED is unsupported, use D3DPRESENT_RATE_DEFAULT (or 0)
     if (unlikely(pParams->FullScreen_RefreshRateInHz == D3DPRESENT_RATE_UNLIMITED)) {
