@@ -19,6 +19,8 @@ namespace mullion {
   }
 
   inline bool IsDepthStencilFormat(D3DFORMAT fmt) {
+    if (fmt == static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z')))
+      return true;
     switch (fmt) {
       case D3DFMT_D16_LOCKABLE:
       case D3DFMT_D16:
@@ -60,8 +62,7 @@ namespace mullion {
 
     // Get some very unlikely FOURCCs out of the way first
     if (unlikely(fmt9 == static_cast<d3d9::D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'))
-              || fmt9 == static_cast<d3d9::D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'))
-              || fmt9 == static_cast<d3d9::D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'))))
+              || fmt9 == static_cast<d3d9::D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'))))
       return true;
 
     switch (fmt9) {
