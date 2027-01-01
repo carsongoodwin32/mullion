@@ -1638,15 +1638,24 @@ namespace mullion {
     if (unlikely(pFunction == nullptr || pHandle == nullptr))
       return D3DERR_INVALIDCALL;
 
-    if (pFunction[0] < D3DPS_VERSION(1, 0) || pFunction[0] > D3DPS_VERSION(1, 4))
+    const DWORD version = pFunction[0];
+    if (version < D3DPS_VERSION(1, 0) || version > D3DPS_VERSION(1, 4))
       return D3DERR_INVALIDCALL;
+
+    std::vector<DWORD> translated;
+    if (version == D3DPS_VERSION(1, 0)) {
+      HRESULT hr = TranslatePixelShader10(pFunction, translated);
+      if (FAILED(hr))
+        return hr;
+      pFunction = translated.data();
+    }
 
     Com<d3d9::IDirect3DPixelShader9> pPixelShader;
     HRESULT res = GetD3D9()->CreatePixelShader(pFunction, &pPixelShader);
     if (unlikely(FAILED(res)))
       return res;
 
-    m_pixelShaders.push_back(std::move(pPixelShader));
+    m_pixelShaders.push_back({std::move(pPixelShader), version});
     // Still set the shader bit, to prevent conflicts with NULL.
     *pHandle = GetShaderHandle(m_pixelShaders.size());
 
@@ -1661,7 +1670,7 @@ namespace mullion {
       return nullptr;
     }
 
-    d3d9::IDirect3DPixelShader9* pPixelShader = device->m_pixelShaders[Handle].ptr();
+    d3d9::IDirect3DPixelShader9* pPixelShader = device->m_pixelShaders[Handle].pPixelShader.ptr();
 
     if (unlikely(pPixelShader == nullptr)) {
       Logger::warn(str::format("D3D8Device: Application provided deleted pixel shader ", std::hex, Handle));
@@ -1718,7 +1727,7 @@ namespace mullion {
     if (unlikely(!pPixelShader))
       return D3DERR_INVALIDCALL;
 
-    m_pixelShaders[GetShaderIndex(Handle)] = nullptr;
+    m_pixelShaders[GetShaderIndex(Handle)].pPixelShader = nullptr;
 
     if (m_currentPixelShader == Handle)
       m_currentPixelShader = 0;
@@ -1753,7 +1762,13 @@ namespace mullion {
       return D3DERR_INVALIDCALL;
     }
 
-    return pPixelShader->GetFunction(pData, &SizeOfData);
+    HRESULT hr = pPixelShader->GetFunction(pData, &SizeOfData);
+    if (SUCCEEDED(hr)) {
+      // Return the version the application supplied, including ps_1_0.
+      const DWORD version = m_pixelShaders[GetShaderIndex(Handle)].version;
+      memcpy(pData, &version, sizeof(version));
+    }
+    return hr;
   }
 
 }

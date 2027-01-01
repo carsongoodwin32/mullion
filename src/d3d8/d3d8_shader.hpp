@@ -18,6 +18,13 @@ namespace mullion {
     std::vector<DWORD>                      function;
   };
 
+  struct D3D8PixelShaderInfo {
+    Com<d3d9::IDirect3DPixelShader9> pPixelShader;
+    DWORD version;
+  };
+
+  HRESULT TranslatePixelShader10(const DWORD* function, std::vector<DWORD>& tokens);
+
   bool ValidateVertexFunction(const DWORD* function, const DWORD* declaration, const D3DCAPS8* caps);
 
   HRESULT TranslateVertexShader8(

@@ -163,7 +163,7 @@ static bool check_frame(IDirect3DDevice8 *device, IDirect3DTexture8 *texture,
 }
 
 static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image,
-                         DWORD version) {
+                         DWORD version, DWORD pixel_version) {
   // mov oPos, v0. Both shader versions must draw the same pixels.
   const DWORD decl[] = {D3DVSD_STREAM(0),
                         D3DVSD_REG(D3DVSDE_POSITION, D3DVSDT_FLOAT4),
@@ -182,13 +182,26 @@ static bool check_shader(IDirect3DDevice8 *device, IDirect3DSurface8 *image,
   }
   CHECK(device->SetVertexShader(vertex));
 
-  // D3D8.1 ps_1_4, mov r0, c0. A shader handle must override the fixed-function
-  // texture stages.
-  const DWORD shader[] = {D3DPS_VERSION(1, 4), D3DSIO_MOV, 0x800f0000,
-                          0xa0e40000, D3DSIO_END};
+  // mov r0, c0 must override the texture stages for both ps_1_0 and ps_1_4.
+  // Wine d3d8 device.c test_shader checks GetPixelShaderFunction byte for byte.
+  // The END in the comment is data and must survive the round trip.
+  const DWORD shader[] = {pixel_version, D3DSHADER_COMMENT(1), D3DSIO_END,
+                          D3DSIO_MOV, 0x800f0000, 0xa0e40000, D3DSIO_END};
   const float yellow[] = {1, 1, 0, 1};
   DWORD handle = 0;
   CHECK(device->CreatePixelShader(shader, &handle));
+  DWORD ps_copy[sizeof(shader) / sizeof(DWORD)]{};
+  size = 0;
+  CHECK(device->GetPixelShaderFunction(handle, nullptr, &size));
+  if (size != sizeof(shader)) {
+    printf("failed: pixel shader %#lx returned size %lu\n", pixel_version, size);
+    return false;
+  }
+  CHECK(device->GetPixelShaderFunction(handle, ps_copy, &size));
+  if (size != sizeof(shader) || std::memcmp(ps_copy, shader, size)) {
+    printf("failed: pixel shader %#lx did not round trip\n", pixel_version);
+    return false;
+  }
   CHECK(device->SetPixelShader(handle));
   CHECK(device->SetPixelShaderConstant(0, yellow, 1));
   if (!draw_triangle(device, triangle, sizeof(triangle[0])))
@@ -328,9 +341,9 @@ static bool draw(HWND window, HMODULE runtime) {
   if (!check_declaration(device.Get()) || !set_stages(device.Get()))
     return false;
   if (!check_frame(device.Get(), texture.Get(), image.Get(), 0xff00ff00) ||
-      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 0)) ||
+      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 0), D3DPS_VERSION(1, 0)) ||
       !check_frame(device.Get(), texture.Get(), image.Get(), 0xffff0000) ||
-      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 1)) ||
+      !check_shader(device.Get(), image.Get(), D3DVS_VERSION(1, 1), D3DPS_VERSION(1, 4)) ||
       !check_frame(device.Get(), texture.Get(), image.Get(), 0xffffff00, true) ||
       !check_depth(api.Get(), device.Get()) || !check_locks(device.Get()) ||
       !check_reset(device.Get(), params, texture.Get(), image.Get()))
@@ -365,7 +378,7 @@ int main() {
   FreeLibrary(runtime);
   if (passed)
     printf(
-        "passed: D3D8 exports, declarations, texture stages, vs_1_0, vs_1_1, ps_1_4, INTZ, "
+        "passed: D3D8 exports, declarations, texture stages, vs_1_0, vs_1_1, ps_1_0, ps_1_4, INTZ, "
         "readback and presentation\n");
   return !passed;
 }

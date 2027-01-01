@@ -21,6 +21,7 @@ namespace mullion {
   class D3D8Interface;
 
   struct D3D8VertexShaderInfo;
+  struct D3D8PixelShaderInfo;
 
   using D3D8DeviceLock = std::unique_lock<std::recursive_mutex>;
 
@@ -472,7 +473,7 @@ namespace mullion {
     std::vector<D3D8VertexShaderInfo>             m_vertexShaders;
 
     DWORD                                         m_currentPixelShader  = 0;
-    std::vector<Com<d3d9::IDirect3DPixelShader9>> m_pixelShaders;
+    std::vector<D3D8PixelShaderInfo>              m_pixelShaders;
 
     D3DDEVTYPE            m_deviceType;
     HWND                  m_window;

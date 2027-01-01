@@ -175,6 +175,29 @@ namespace mullion {
     return D3D_OK;
   }
 
+  HRESULT TranslatePixelShader10(const DWORD* function, std::vector<DWORD>& tokens) {
+    // ps_1_0 uses a subset of ps_1_1. Only the version token changes. Skip
+    // comments and DEF literals, which can contain the END token as data.
+    // Match the D3D9 reader's limit for a stream with no explicit length.
+    constexpr UINT maxTokens = 1u << 16;
+    for (UINT i = 1; i < maxTokens; ) {
+      const DWORD token = function[i++];
+      if (token == D3DPS_END()) {
+        tokens.assign(function, function + i);
+        tokens[0] = D3DPS_VERSION(1, 1);
+        return D3D_OK;
+      }
+      if (token & VS_BIT_PARAM)
+        continue;
+      const DWORD opcode = token & D3DSI_OPCODE_MASK;
+      if (opcode == D3DSIO_COMMENT)
+        i += (token & D3DSI_COMMENTSIZE_MASK) >> D3DSI_COMMENTSIZE_SHIFT;
+      else if (opcode == D3DSIO_DEF)
+        i += 5;
+    }
+    return D3DERR_INVALIDCALL;
+  }
+
   static HRESULT CopyVertexFunction(const DWORD* pFunction, DWORD shaderInputRegisters,
                                     UINT maxConstants, std::vector<DWORD>& tokens) {
     // Copy shader tokens from input,
