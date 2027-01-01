@@ -200,6 +200,27 @@ main() {
     return drawn;
   };
 
+  // A draw samples current system memory. UpdateTexture takes only dirty
+  // regions, even after the source was sampled (Wine visual.c add_dirty_rect_test).
+  {
+    ComPtr<IDirect3DTexture9> source, destination;
+    CHECK(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &source, nullptr));
+    CHECK(device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &destination, nullptr));
+    CHECK(device->SetTexture(0, source.Get()));
+    for (UINT i = 0; i < 2; i++) {
+      D3DLOCKED_RECT locked{};
+      CHECK(source->LockRect(0, &locked, nullptr, i ? D3DLOCK_NO_DIRTY_UPDATE : 0));
+      *static_cast<DWORD *>(locked.pBits) = kColumns[i];
+      CHECK(source->UnlockRect(0));
+      CHECK(draw_quad(0, 0, 1, 1));
+      expect(pixel(32, 32) == kColumnPixels[i], "a bound system-memory texture lost the last write");
+      CHECK(device->UpdateTexture(source.Get(), destination.Get()));
+    }
+    CHECK(device->SetTexture(0, destination.Get()));
+    CHECK(draw_quad(0, 0, 1, 1));
+    expect(pixel(32, 32) == kColumnPixels[0], "sampling changed the dirty regions UpdateTexture copied");
+  }
+
   // ---- a texture whose columns are four colours, painted through a managed lock ----------------------------------
   ComPtr<IDirect3DTexture9> texture;
   CHECK(device->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr));

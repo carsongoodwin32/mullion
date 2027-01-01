@@ -127,6 +127,7 @@ public:
   // the view a draw samples the texture through: its format read as D3D9 reads it, and as sRGB for
   // D3DSAMP_SRGBTEXTURE where the format has an sRGB sibling (to_dxgi_view_format)
   ID3D11ShaderResourceView *view(bool srgb = false);
+  ID3D11ShaderResourceView *system_memory_view(bool srgb);
   bool attachable() const { return desc_.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL); }
   ID3D11ShaderResourceView *copied_view(bool srgb, bool refresh);
   ID3D11ShaderResourceView *base_view() const {
@@ -165,7 +166,7 @@ private:
   DWORD lod_ = 0;
   // the views a draw samples through, plain and sRGB, made when first sampled
   ComPtr<ID3D11ShaderResourceView> sample_views_[2];
-  // what a draw into the texture samples instead of it
+  // what a draw samples when the texture is attached for writing or lives in system memory
   ComPtr<ID3D11Texture2D> copy_;
   ComPtr<ID3D11ShaderResourceView> copy_views_[2];
   bool copy_stale_ = false;
@@ -338,6 +339,12 @@ public:
       const ComPtr<ID3D11DeviceContext> &context, D3DFORMAT format, D3DPOOL pool, UINT levels,
       bool can_generate_mips, DWORD usage = 0, void *user_memory = nullptr, UINT user_pitch = 0
   );
+
+  ID3D11ShaderResourceView *view(bool srgb = false) override {
+    if (pool_ == D3DPOOL_SYSTEMMEM && !user_memory_)
+      return storage_.system_memory_view(srgb);
+    return storage_.view(srgb);
+  }
 
   // the application writes memory of its own without a lock
   void clear_dirty_regions() override {

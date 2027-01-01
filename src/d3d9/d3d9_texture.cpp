@@ -171,7 +171,7 @@ Texture9Storage::lock(UINT level, const RECT *rect, D3DLOCKED_RECT *locked, DWOR
     add_dirty(level / desc_.MipLevels, aligned ? rect : nullptr);
   withheld_ |= managed && no_dirty;
   const bool unchanged = (flags & D3DLOCK_READONLY) || (managed && no_dirty);
-  if ((unchanged && (!managed || sampled_)) || desc_.Usage == D3D11_USAGE_STAGING ||
+  if ((unchanged && (!managed || sampled_)) || (desc_.Usage == D3D11_USAGE_STAGING && !copy_) ||
       (desc_.BindFlags & D3D11_BIND_DEPTH_STENCIL))
     one.lock = CpuTextureLock{};
   else if (rect && aligned && !blocks_unknown(format_))
@@ -236,6 +236,34 @@ Texture9Storage::view(bool srgb) {
   return slot.Get();
 }
 
+// A SYSTEMMEM texture normally supplies UpdateTexture alone. Only a draw
+// that samples it needs a shader resource. Its dirty regions still belong
+// to UpdateTexture, so the first draw reads every level from the CPU.
+ID3D11ShaderResourceView *
+Texture9Storage::system_memory_view(bool srgb) {
+  if (!copy_) {
+    D3D11_TEXTURE2D_DESC desc = desc_;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.CPUAccessFlags = 0;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Device> device;
+    texture_->GetDevice(&device);
+    ComPtr<ID3D11Texture2D> sampled;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, &sampled)) ||
+        FAILED(device->CreateShaderResourceView(sampled.Get(), nullptr, &copy_views_[0])))
+      return nullptr;
+    copy_ = std::move(sampled);
+    for (UINT i = 0; i < desc.MipLevels; i++) {
+      const Level &level = levels_[i];
+      context_->UpdateSubresource(copy_.Get(), i, nullptr, level_bits(level), level.pitch, 0);
+    }
+  }
+  auto &slot = sample_views_[srgb];
+  if (!slot)
+    slot = sample_view_of(copy_views_[0].Get(), to_dxgi_view_format(format_, srgb));
+  return slot.Get();
+}
+
 ID3D11ShaderResourceView *
 Texture9Storage::copied_view(bool srgb, bool refresh) {
   if (!view_)
@@ -279,13 +307,15 @@ Texture9Storage::unlock_level(UINT level) {
     return D3DERR_INVALIDCALL;
   auto &one = levels_[level];
   if (auto upload = std::get_if<TextureUpload>(&one.lock)) {
-    context_->UpdateSubresource(texture_.Get(), level, &upload->box, level_bits(one) + upload->offset, one.pitch, 0);
+    // Keep the bound sampling copy current even for NO_DIRTY_UPDATE locks.
+    auto *target = pool_ == D3DPOOL_SYSTEMMEM ? copy_.Get() : texture_.Get();
+    context_->UpdateSubresource(target, level, &upload->box, level_bits(one) + upload->offset, one.pitch, 0);
     // a lock of a managed texture's whole top level dirties the levels under it, which some games write through that one
     // pointer (Wine visual.c test_mipmap_upload: Vivisector, Cryostasis)
     if (!dynamic_ && level % desc_.MipLevels == 0 && upload->box.right == one.width && upload->box.bottom == one.height)
       for (UINT below = level + 1; below < level + desc_.MipLevels && levels_[below].size; below++)
         if (!level_locked(below))
-          context_->UpdateSubresource(texture_.Get(), below, nullptr, level_bits(levels_[below]), levels_[below].pitch, 0);
+          context_->UpdateSubresource(target, below, nullptr, level_bits(levels_[below]), levels_[below].pitch, 0);
     sampling_changed();
   }
   one.lock = std::monostate{};
@@ -300,6 +330,9 @@ Texture9Storage::discard_device() {
   // the views belong to the device that went with the old texture
   sample_views_[0].Reset();
   sample_views_[1].Reset();
+  copy_views_[0].Reset();
+  copy_views_[1].Reset();
+  copy_.Reset();
   sampled_ = false;
   view_.Reset();
   texture_.Reset();
